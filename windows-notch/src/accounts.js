@@ -23,7 +23,8 @@ function initialsFor(name) {
 const cleanInitials = v => Array.from(String(v ?? '').trim().toLocaleUpperCase('pt-BR')).slice(0, 3).join('');
 
 const WIN_PATH = /^[a-zA-Z]:[\\/]|^\\\\/;
-const pathLib = (p, home) => (WIN_PATH.test(p) || WIN_PATH.test(home || '')) ? path.win32 : path;
+const pathLib = (p, home) => (WIN_PATH.test(p) || WIN_PATH.test(home || '')) ? path.win32
+  : (p.startsWith('/') || String(home || '').startsWith('/')) ? path.posix : path;
 
 function expandPath(value, home = os.homedir()) {
   const p = String(value ?? '').trim();
@@ -95,6 +96,13 @@ function fromProfiles(profiles, home = os.homedir()) {
   });
 }
 
+function antigravityHome(dir) {
+  const norm = dir.replaceAll('/', '\\').replace(/\\+$/, '');
+  if (/\\\.gemini\\antigravity-cli$/i.test(norm)) return path.dirname(path.dirname(norm));
+  if (/\\\.gemini$/i.test(norm)) return path.dirname(norm);
+  return norm;
+}
+
 // Comando de PowerShell para entrar nesta conta, com o diretório como dado entre aspas simples.
 function loginCommand(provider, profilePath, home = os.homedir()) {
   let dir;
@@ -106,6 +114,6 @@ function loginCommand(provider, profilePath, home = os.homedir()) {
 }
 
 module.exports = {
-  DEFAULT_RESET_PROMPT, DEFAULT_DIR, PALETTE, initialsFor, cleanInitials, expandPath, validateAccount,
+  DEFAULT_RESET_PROMPT, DEFAULT_DIR, PALETTE, initialsFor, cleanInitials, expandPath, antigravityHome, validateAccount,
   cleanList, put, remove, move, fromProfiles, loginCommand,
 };

@@ -72,7 +72,7 @@ test('envia só quando a janela de 5 h está livre e passou o intervalo', () => 
 });
 
 test('o prompt do usuário nunca vai nos argumentos', () => {
-  for (const p of ['claude', 'codex']) expect(R.messageCommand(p, 'C:\\mcp.json').join(' ')).not.toContain('Responda apenas');
+  for (const p of ['claude', 'codex', 'antigravity']) expect(R.messageCommand(p, 'C:\\mcp.json').join(' ')).not.toContain('Responda apenas');
   expect(R.messageCommand('codex').at(-1)).toBe('-');
 });
 

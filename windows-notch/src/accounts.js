@@ -96,6 +96,11 @@ function fromProfiles(profiles, home = os.homedir()) {
   });
 }
 
+function isAntigravityCliDir(dir) {
+  const norm = dir.replaceAll('/', '\\').replace(/\\+$/, '');
+  return /\\\.gemini(?:\\antigravity-cli)?$/i.test(norm);
+}
+
 function antigravityHome(dir) {
   const norm = dir.replaceAll('/', '\\').replace(/\\+$/, '');
   if (/\\\.gemini\\antigravity-cli$/i.test(norm)) return path.dirname(path.dirname(norm));
@@ -107,13 +112,19 @@ function antigravityHome(dir) {
 function loginCommand(provider, profilePath, home = os.homedir()) {
   let dir;
   try { dir = expandPath(profilePath, home); } catch { return ''; }
-  const q = `'${dir.replaceAll("'", "''")}'`;
-  if (provider === 'codex') return `$env:CODEX_HOME=${q}; codex login`;
-  if (provider === 'antigravity') return `antigravity --user-data-dir=${q}`;
-  return `$env:CLAUDE_CONFIG_DIR=${q}; claude`;
+  const q = v => `'${v.replaceAll("'", "''")}'`;
+  if (provider === 'codex') return `$env:CODEX_HOME=${q(dir)}; codex login`;
+  if (provider === 'antigravity') {
+    if (isAntigravityCliDir(dir)) {
+      const h = q(antigravityHome(dir));
+      return `$env:USERPROFILE=${h}; $env:HOME=${h}; $env:SSH_TTY='1'; agy`;
+    }
+    return `antigravity --user-data-dir=${q(dir)}`;
+  }
+  return `$env:CLAUDE_CONFIG_DIR=${q(dir)}; claude`;
 }
 
 module.exports = {
-  DEFAULT_RESET_PROMPT, DEFAULT_DIR, PALETTE, initialsFor, cleanInitials, expandPath, antigravityHome, validateAccount,
+  DEFAULT_RESET_PROMPT, DEFAULT_DIR, PALETTE, initialsFor, cleanInitials, expandPath, isAntigravityCliDir, antigravityHome, validateAccount,
   cleanList, put, remove, move, fromProfiles, loginCommand,
 };

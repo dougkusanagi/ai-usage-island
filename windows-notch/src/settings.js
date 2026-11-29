@@ -117,7 +117,27 @@ async function openEditor(a) {
     try { await navigator.clipboard.writeText(loginCode.textContent); loginHint.textContent = 'Copiado.'; }
     catch { loginHint.textContent = 'Não foi possível copiar. Selecione o comando e use Ctrl+C.'; }
   }, 'small');
-  const loginTop = el('div', 'login-top'); loginTop.append(loginHint, copy);
+  let installingCli = false;
+  const installBtn = button('Instalar CLI', async () => {
+    if (installingCli) return;
+    installingCli = true;
+    installBtn.disabled = true;
+    installBtn.textContent = 'Instalando…';
+    loginHint.textContent = `Instalando o CLI do ${NAMES[f.provider]}…`;
+    const res = await window.settings.accounts({ type: 'install-cli', provider: f.provider });
+    installingCli = false;
+    installBtn.disabled = false;
+    if (res?.ok) {
+      await sync();
+      loginHint.textContent = `CLI ${res.cliName} instalado. Agora rode o comando abaixo para entrar:`;
+    } else {
+      installBtn.textContent = 'Instalar CLI';
+      loginHint.textContent = res?.error || 'Não foi possível instalar o CLI.';
+    }
+  }, 'small');
+  installBtn.hidden = true;
+  const loginActs = el('div', 'acts'); loginActs.append(installBtn, copy);
+  const loginTop = el('div', 'login-top'); loginTop.append(loginHint, loginActs);
   login.append(loginTop, loginCode);
 
   const initials = field('Iniciais', f.initials, { max: 3 });
@@ -158,7 +178,14 @@ async function openEditor(a) {
     if (token !== syncToken) return;
     loginCode.textContent = cmd.login ?? '';
     loginCode.hidden = copy.hidden = !cmd.login;
-    loginHint.textContent = cmd.login ? 'Para entrar nesta conta, rode no PowerShell:' : 'Informe um diretório válido para ver o comando de login.';
+    const missingCli = Boolean(cmd.cliName && !cmd.cliInstalled);
+    installBtn.hidden = !missingCli;
+    if (missingCli && !installingCli) installBtn.textContent = `Instalar ${cmd.cliName}`;
+    loginHint.textContent = !cmd.login
+      ? 'Informe um diretório válido para ver o comando de login.'
+      : missingCli
+        ? `CLI ${cmd.cliName} não encontrado. Instale-o ou rode no PowerShell:`
+        : 'Para entrar nesta conta, rode no PowerShell:';
   }
 
   name.input.addEventListener('input', () => {

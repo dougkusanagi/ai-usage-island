@@ -8,6 +8,7 @@ const accountsLib = require('./accounts');
 const { shouldSendResetMessage, sendResetMessage } = require('./reset-message');
 const { POLICY, ACCOUNT_GAP_MS, newState, dueAt, canFetch, afterFetch, isStale } = require('./schedule');
 const { isSide, displayKey, offsetKey, selectedDisplays, edgeFor, offsetFor } = require('./displays');
+const { cliNameFor, cliInstalled, installCli } = require('./cli-install');
 
 const LINUX = process.platform === 'linux';
 // Wayland nativo no Linux; a extensão ai-notch-helper posiciona a janela e a tira do dock.
@@ -421,8 +422,18 @@ async function start() {
   });
   ipcMain.handle('settings:get', () => settingsState());
   ipcMain.handle('settings:set', (_e, s) => { applySetting(s ?? {}); return settingsState(); });
-  ipcMain.handle('accounts:do', (_e, op) => {
-    if (op?.type === 'login') return { login: accountsLib.loginCommand(op.provider, op.dir) };
+  ipcMain.handle('accounts:do', async (_e, op) => {
+    if (op?.type === 'login') {
+      return {
+        login: accountsLib.loginCommand(op.provider, op.dir),
+        cliName: cliNameFor(op.provider),
+        cliInstalled: cliInstalled(op.provider),
+      };
+    }
+    if (op?.type === 'install-cli') {
+      try { return await installCli(op.provider); }
+      catch (e) { return { ok: false, error: e.message }; }
+    }
     try { accountsDo(op ?? {}); return settingsState(); } catch (e) { return { ...settingsState(), error: e.message }; }
   });
   ipcMain.handle('accounts:pick', async () => {

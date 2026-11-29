@@ -1,7 +1,7 @@
 // Gera e instala a versão atual do notch no sistema em que o comando roda.
 // Windows: instalador NSIS em modo silencioso. Linux: AppImage em ~/AppImages.
-import { spawnSync } from 'node:child_process';
-import { copyFileSync, chmodSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, utimesSync, copyFileSync, chmodSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -26,9 +26,15 @@ if (process.platform === 'win32') {
   if (!setup) { console.error('Instalador não encontrado em out/.'); process.exit(1); }
   run('taskkill', ['/IM', 'AI Quota Notch.exe', '/F'], { stdio: 'ignore' });
   must(join(out, setup), ['/S']);
-  // O Windows guarda o ícone antigo do atalho em cache; força a releitura.
+  // O instalador não regrava o atalho do menu Iniciar, que mantém o ícone em cache.
+  // Mudar a data do atalho e rodar o ie4uinit faz o Windows ler o ícone de novo.
+  const lnk = join(process.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'AI Quota Notch.lnk');
+  if (existsSync(lnk)) utimesSync(lnk, new Date(), new Date());
   run('ie4uinit.exe', ['-show'], { stdio: 'ignore' });
-  console.log(`Instalado: ${setup}`);
+  // O modo silencioso (/S) não abre o app ao terminar.
+  const exe = join(process.env.LOCALAPPDATA, 'Programs', 'ai-quota-notch', 'AI Quota Notch.exe');
+  spawn(exe, [], { detached: true, stdio: 'ignore' }).unref();
+  console.log(`Instalado e aberto: ${setup}`);
 } else if (process.platform === 'linux') {
   must('bun', ['run', 'dist:linux']);
   const image = readdirSync(out).filter((f) => /^ai-quota-notch-.*-x86_64\.AppImage$/.test(f))

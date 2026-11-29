@@ -4,11 +4,12 @@ import {sessionWindow, shouldSendResetMessage} from '../utils/session.js';
 import GLib from 'gi://GLib';
 import OpenAIProvider from '../providers/openai.js';
 import ClaudeProvider from '../providers/claude.js';
+import AntigravityProvider from '../providers/antigravity.js';
 export class RefreshService {
     constructor(accounts, settings, onChange, providers = null, sender = sendResetMessage) {
         this.sender = sender; this._resetTimer = 0;
         this.accounts = accounts; this.settings = settings; this.onChange = onChange;
-        this.providers = providers ?? {openai: new OpenAIProvider(), claude: new ClaudeProvider()};
+        this.providers = providers ?? {openai: new OpenAIProvider(), claude: new ClaudeProvider(), antigravity: new AntigravityProvider()};
         this._nextQuery = new Map(); this.states = new Map(); this._profiles = new Map(); this._generation = 0; this.busy = false; this._timer = 0;
         this._signals = [settings.connect('changed::refresh-minutes', () => this.schedule()),
             settings.connect('changed::accounts', () => { this.cancel(); this.refresh(); })];

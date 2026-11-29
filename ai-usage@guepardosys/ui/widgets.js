@@ -28,7 +28,8 @@ export function identity(account, path, {panel = false} = {}) {
         y_align: Clutter.ActorAlign.CENTER});
     const tile = new St.Bin({style_class: panel ? '' : 'ai-tile', x_align: Clutter.ActorAlign.START, y_align: Clutter.ActorAlign.START});
     tile.set_child(new St.Icon({gicon: Gio.FileIcon.new(Gio.File.new_for_path(`${path}/icons/${account.provider}-symbolic.svg`)),
-        icon_size: size, style_class: account.provider === 'openai' ? (panel ? 'ai-logo-panel' : 'ai-logo') : 'ai-claude-logo'}));
+        icon_size: size, style_class: account.provider === 'openai' ? (panel ? 'ai-logo-panel' : 'ai-logo')
+            : account.provider === 'antigravity' ? 'ai-antigravity-logo' : 'ai-claude-logo'}));
     overlay.add_child(tile);
     // A Bin centers the initials on both axes; label text-align only centers horizontally.
     const badge = new St.Bin({style_class: 'ai-badge', x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER});

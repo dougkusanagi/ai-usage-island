@@ -6,6 +6,7 @@ export function messageCommand(provider, prompt) {
     if (provider === 'openai') return ['codex', 'exec', '--ephemeral', '--skip-git-repo-check',
         '--ignore-user-config', '--sandbox', 'read-only', '-c', 'approval_policy="never"',
         '-c', 'model_reasoning_effort="low"', '--', prompt];
+    if (provider === 'antigravity') return ['agy', '--print', '--disable-slash-commands', '--effort', 'low', '--', prompt];
     return ['claude', '--print', '--no-session-persistence', '--tools', '', '--strict-mcp-config',
         '--mcp-config', '{"mcpServers":{}}', '--setting-sources', '', '--disable-slash-commands',
         '--permission-mode', 'dontAsk', '--system-prompt', 'Responda brevemente. Não use ferramentas.', '--', prompt];
@@ -13,7 +14,7 @@ export function messageCommand(provider, prompt) {
 // GNOME does not inherit PATH changes made by interactive shell startup files.
 export function cliSearchPath(path = GLib.getenv('PATH') ?? '', home = GLib.get_home_dir()) {
     return [...new Set([...path.split(GLib.SEARCHPATH_SEPARATOR_S).filter(Boolean),
-        ...['.local/bin', '.bun/bin', '.npm-global/bin', '.volta/bin', '.local/share/pnpm']
+        ...['.local/bin', '.bun/bin', '.npm-global/bin', '.volta/bin', '.local/share/pnpm', '.gemini/bin']
             .map(directory => GLib.build_filenamev([home, directory]))])];
 }
 export function findCli(name, directories = cliSearchPath()) {
@@ -34,7 +35,7 @@ async function readDiagnostic(stream, cancellable) {
     }
 }
 export function cliFailure(provider, diagnostic, status) {
-    const cli = provider === 'openai' ? 'Codex' : 'Claude';
+    const cli = provider === 'openai' ? 'Codex' : provider === 'antigravity' ? 'Antigravity' : 'Claude';
     if (/not logged in|authentication|unauthorized|invalid.{0,20}token|login required|please.{0,20}log in|please.{0,20}login|oauth.{0,30}expired/i.test(diagnostic))
         return `Login ${cli} inválido ou expirado. Entre novamente pelo CLI no perfil cadastrado.`;
     if (/model.{0,80}(not found|not available|not supported|does not exist|invalid)|invalid.{0,30}model/i.test(diagnostic))
@@ -63,8 +64,16 @@ export async function sendResetMessage(account, cancellable) {
         launcher.set_cwd(directory);
         launcher.setenv('PATH', directories.join(GLib.SEARCHPATH_SEPARATOR_S), true);
         // Do not let an inherited API key select a billed API account instead of the subscription.
-        for (const key of ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR', 'OPENAI_BASE_URL', 'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY', 'CLAUDECODE']) launcher.unsetenv(key);
-        launcher.setenv(account.provider === 'openai' ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR', expandPath(account.profilePath), true);
+        for (const key of ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR', 'OPENAI_BASE_URL', 'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY', 'CLAUDECODE', 'GEMINI_API_KEY', 'GOOGLE_API_KEY']) launcher.unsetenv(key);
+        if (account.provider === 'antigravity') {
+            const dir = expandPath(account.profilePath).replace(/\/+$/, '');
+            const home = /\/\.gemini\/antigravity-cli$/.test(dir) ? GLib.path_get_dirname(GLib.path_get_dirname(dir))
+                : /\/\.gemini$/.test(dir) ? GLib.path_get_dirname(dir) : dir;
+            launcher.setenv('HOME', home, true);
+            launcher.setenv('SSH_TTY', '1', true);
+        } else {
+            launcher.setenv(account.provider === 'openai' ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR', expandPath(account.profilePath), true);
+        }
         process = launcher.spawnv(args);
         signal = cancellable.connect(() => { process.force_exit(); ioCancellable.cancel(); });
         if (cancellable.is_cancelled()) process.force_exit();

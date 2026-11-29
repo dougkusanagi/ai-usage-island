@@ -7,12 +7,16 @@ export class UsageError extends Error {
 }
 export class UsageProvider {
     constructor() { this.session = new Soup.Session({timeout: 30, user_agent: 'AIUsage-GNOME/1.0'}); }
-    async request(url, headers, cancellable) {
-        const message = Soup.Message.new('GET', url);
+    async request(url, headers, cancellable, {method = 'GET', body = null} = {}) {
+        const message = Soup.Message.new(method, url);
         // Never forward authentication to a redirect destination.
         message.set_flags(Soup.MessageFlags.NO_REDIRECT);
         for (const [name, value] of Object.entries(headers)) {
             if (value) message.request_headers.append(name, value);
+        }
+        if (body !== null) {
+            const payload = new TextEncoder().encode(JSON.stringify(body));
+            message.set_request_body_from_bytes('application/json', GLib.Bytes.new(payload));
         }
         let bytes;
         try {

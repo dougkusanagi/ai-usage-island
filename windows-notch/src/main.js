@@ -7,6 +7,8 @@ const linuxDesktop = require('./linux-desktop');
 const accountsLib = require('./accounts');
 const { shouldSendResetMessage, sendResetMessage } = require('./reset-message');
 const { POLICY, ACCOUNT_GAP_MS, newState, dueAt, canFetch, afterFetch, isStale } = require('./schedule');
+const { isSide, displayKey, offsetKey, selectedDisplays, edgeFor, offsetFor } = require('./displays');
+const { cliNameFor, cliInstalled, installCli } = require('./cli-install');
 
 const LINUX = process.platform === 'linux';
 // Wayland nativo no Linux; a extensão ai-notch-helper posiciona a janela e a tira do dock.
@@ -62,21 +64,18 @@ function savePrefs(p) {
   fs.writeFileSync(prefsFile(), JSON.stringify(p));
 }
 
-const isSide = edge => edge === 'left' || edge === 'right';
-const edgeOf = id => { const e = loadPrefs().edges?.[id]; return EDGES.includes(e) ? e : loadPrefs().edge; };
-// Chave do deslocamento: eixo horizontal (topo/base) ou vertical (laterais), por monitor.
-const offsetKey = (edge, id) => `${isSide(edge) ? 'v' : 'h'}:${id}`;
+const displayById = id => screen.getAllDisplays().find(d => d.id === id);
+const edgeOf = displayOrId => {
+  const d = typeof displayOrId === 'object' ? displayOrId : displayById(displayOrId);
+  return d ? edgeFor(d, loadPrefs(), EDGES) : loadPrefs().edge;
+};
 // O renderer de cada janela recebe a posição do próprio monitor.
 const viewPrefs = id => ({ ...loadPrefs(), edge: edgeOf(id) });
 
 // Monitores marcados. Nenhum marcado = notch oculto. Se os marcados sumirem (cabo
 // removido), volta para o principal em vez de sumir sem explicação.
 function selectedIds() {
-  const all = screen.getAllDisplays(), { displays } = loadPrefs();
-  if (displays === null) return [screen.getPrimaryDisplay().id];
-  if (displays.length === 0) return [];
-  const present = all.filter(d => displays.includes(d.id)).map(d => d.id);
-  return present.length ? present : [screen.getPrimaryDisplay().id];
+  return selectedDisplays(screen.getAllDisplays(), screen.getPrimaryDisplay(), loadPrefs().displays).map(d => d.id);
 }
 
 // O deslocamento nunca deixa o painel aberto sair do monitor.
@@ -89,8 +88,8 @@ function clampOffset(display, edge, px) {
 // Topo encosta na borda da tela. Base e laterais respeitam a área útil, ou seja,
 // ficam acima/ao lado da barra de tarefas em vez de cobri-la.
 function place(win, display, offsets = loadPrefs().offsets) {
-  const edge = edgeOf(display.id), b = display.bounds, wa = display.workArea;
-  const off = clampOffset(display, edge, offsets[offsetKey(edge, display.id)]);
+  const edge = edgeOf(display), b = display.bounds, wa = display.workArea;
+  const off = clampOffset(display, edge, offsetFor(display, edge, offsets));
   const { w, h } = windowSize(win, edge, wa);
   // Centro do notch no eixo da borda: meio do monitor (topo/base) ou da área útil (laterais), mais o deslocamento.
   const cx = Math.round(b.x + b.width / 2 - w / 2) + off, cy = Math.round(wa.y + wa.height / 2 - h / 2) + off;
@@ -158,10 +157,10 @@ function syncWindows() {
 const dragOffsets = new Map();
 function moveBy(win, dx) {
   if (loadPrefs().locked) return;
-  const display = screen.getAllDisplays().find(d => d.id === win.displayId);
+  const display = displayById(win.displayId);
   if (!display) return;
-  const edge = edgeOf(display.id), key = offsetKey(edge, display.id);
-  const next = clampOffset(display, edge, (dragOffsets.get(key) ?? loadPrefs().offsets[key] ?? 0) + dx);
+  const edge = edgeOf(display), key = offsetKey(edge, displayKey(display));
+  const next = clampOffset(display, edge, (dragOffsets.get(key) ?? offsetFor(display, edge, loadPrefs().offsets)) + dx);
   dragOffsets.set(key, next);
   place(win, display, { [key]: next });
 }
@@ -311,14 +310,17 @@ function applySetting(s) {
   if (typeof s.coloredBars === 'boolean') return setPref({ coloredBars: s.coloredBars });
   if (typeof s.autoStart === 'boolean') { setStartsWithSystem(s.autoStart); updateTrayMenu(); return; }
   const id = Number(s.id);
-  if (!screen.getAllDisplays().some(d => d.id === id)) return;
+  const target = displayById(id);
+  if (!target) return;
+  const key = displayKey(target);
   if (typeof s.show === 'boolean') {
-    const chosen = selectedIds();
-    setPref({ displays: s.show ? [...new Set([...chosen, id])] : chosen.filter(x => x !== id) });
+    const chosen = selectedDisplays(screen.getAllDisplays(), screen.getPrimaryDisplay(), prefs.displays).map(displayKey);
+    setPref({ displays: s.show ? [...new Set([...chosen, key])] : chosen.filter(x => x !== key) });
   }
-  if (EDGES.includes(s.edge)) setPref({ edges: { ...prefs.edges, [id]: s.edge } });
+  if (EDGES.includes(s.edge)) setPref({ edges: { ...prefs.edges, [key]: s.edge } });
   if (s.center) {
     const offsets = { ...loadPrefs().offsets };
+    delete offsets[offsetKey('top', key)]; delete offsets[offsetKey('left', key)];
     delete offsets[offsetKey('top', id)]; delete offsets[offsetKey('left', id)];
     setPref({ offsets });
   }
@@ -420,8 +422,18 @@ async function start() {
   });
   ipcMain.handle('settings:get', () => settingsState());
   ipcMain.handle('settings:set', (_e, s) => { applySetting(s ?? {}); return settingsState(); });
-  ipcMain.handle('accounts:do', (_e, op) => {
-    if (op?.type === 'login') return { login: accountsLib.loginCommand(op.provider, op.dir) };
+  ipcMain.handle('accounts:do', async (_e, op) => {
+    if (op?.type === 'login') {
+      return {
+        login: accountsLib.loginCommand(op.provider, op.dir),
+        cliName: cliNameFor(op.provider),
+        cliInstalled: cliInstalled(op.provider),
+      };
+    }
+    if (op?.type === 'install-cli') {
+      try { return await installCli(op.provider); }
+      catch (e) { return { ok: false, error: e.message }; }
+    }
     try { accountsDo(op ?? {}); return settingsState(); } catch (e) { return { ...settingsState(), error: e.message }; }
   });
   ipcMain.handle('accounts:pick', async () => {

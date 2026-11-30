@@ -10,7 +10,7 @@ const IS_WIN = process.platform === 'win32';
 const DEFAULT_DIR = {
   claude: IS_WIN ? '~\\.claude' : '~/.claude',
   codex: IS_WIN ? '~\\.codex' : '~/.codex',
-  antigravity: IS_WIN ? '~\\AppData\\Roaming\\Antigravity' : '~/.config/Antigravity',
+  antigravity: IS_WIN ? '~\\.gemini\\antigravity-cli' : '~/.gemini/antigravity-cli',
 };
 const PALETTE = ['#0A84FF', '#7D35D8', '#D6409F', '#E5484D', '#E07B00', '#1F9D55', '#0E9AA7', '#5B6B7F'];
 
@@ -23,7 +23,8 @@ function initialsFor(name) {
 const cleanInitials = v => Array.from(String(v ?? '').trim().toLocaleUpperCase('pt-BR')).slice(0, 3).join('');
 
 const WIN_PATH = /^[a-zA-Z]:[\\/]|^\\\\/;
-const pathLib = (p, home) => (WIN_PATH.test(p) || WIN_PATH.test(home || '')) ? path.win32 : path;
+const pathLib = (p, home) => (WIN_PATH.test(p) || WIN_PATH.test(home || '')) ? path.win32
+  : (p.startsWith('/') || String(home || '').startsWith('/')) ? path.posix : path;
 
 function expandPath(value, home = os.homedir()) {
   const p = String(value ?? '').trim();
@@ -95,17 +96,32 @@ function fromProfiles(profiles, home = os.homedir()) {
   });
 }
 
-// Comando para entrar na conta. No PowerShell, diretórios são dados entre aspas simples.
+function antigravityCliHome(dir, home) {
+  const lib = pathLib(dir, home);
+  const parent = lib.dirname(dir);
+  if (lib.basename(dir).toLowerCase() === '.gemini') return parent;
+  if (lib.basename(dir).toLowerCase() === 'antigravity-cli' && lib.basename(parent).toLowerCase() === '.gemini') {
+    return lib.dirname(parent);
+  }
+  return null;
+}
+
+// Comando de PowerShell para entrar nesta conta, com o diretório como dado entre aspas simples.
 function loginCommand(provider, profilePath, home = os.homedir()) {
   let dir;
   try { dir = expandPath(profilePath, home); } catch { return ''; }
-  const q = `'${dir.replaceAll("'", "''")}'`;
-  if (provider === 'antigravity') return `antigravity --user-data-dir=${q}`;
-  if (provider === 'codex') return `$env:CODEX_HOME=${q}; codex login`;
-  return `$env:CLAUDE_CONFIG_DIR=${q}; claude`;
+  const q = v => `'${v.replaceAll("'", "''")}'`;
+  if (provider === 'codex') return `$env:CODEX_HOME=${q(dir)}; codex login`;
+  if (provider === 'antigravity') {
+    const cliHome = antigravityCliHome(dir, home);
+    if (!cliHome) return `antigravity --user-data-dir=${q(dir)}`;
+    const h = q(cliHome);
+    return `$env:USERPROFILE=${h}; $env:HOME=${h}; $env:SSH_TTY='1'; agy`;
+  }
+  return `$env:CLAUDE_CONFIG_DIR=${q(dir)}; claude`;
 }
 
 module.exports = {
-  DEFAULT_RESET_PROMPT, DEFAULT_DIR, PALETTE, initialsFor, cleanInitials, expandPath, validateAccount,
+  DEFAULT_RESET_PROMPT, DEFAULT_DIR, PALETTE, initialsFor, cleanInitials, expandPath, antigravityCliHome, validateAccount,
   cleanList, put, remove, move, fromProfiles, loginCommand,
 };

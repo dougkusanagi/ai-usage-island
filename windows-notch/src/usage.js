@@ -156,9 +156,10 @@ function antigravityGroupLabel(modelId) {
 }
 
 // Resumo de cotas (RetrieveUserQuotaSummary): cada grupo de modelos tem um limite de 5 horas e um semanal.
-function normalizeAntigravitySummary(raw) {
+function normalizeAntigravitySummary(raw, plan = null) {
+  const groups = raw?.response?.groups ?? raw?.groups ?? [];
   const windows = [];
-  for (const g of (raw?.response ?? raw)?.groups ?? []) {
+  for (const g of groups) {
     const group = String(g.displayName ?? 'Modelos').replace(/\s+models?$/i, '').replace(/\band\b/gi, 'e');
     const order = { '5h': 0, weekly: 1 };
     const buckets = (g.buckets ?? []).filter(b => typeof b?.remainingFraction === 'number' && b.window in order)
@@ -170,11 +171,11 @@ function normalizeAntigravitySummary(raw) {
     }
   }
   if (!windows.length) throw new Error('O Antigravity não informou limites de uso.');
-  return { windows };
+  return { windows, ...(plan ? { plan } : {}) };
 }
 
-function normalizeAntigravity(raw) {
-  if (Array.isArray((raw?.response ?? raw)?.groups)) return normalizeAntigravitySummary(raw);
+function normalizeAntigravity(raw, plan = null) {
+  if (Array.isArray(raw?.response?.groups) || Array.isArray(raw?.groups)) return normalizeAntigravitySummary(raw, plan);
   // Aceita a resposta da API (buckets) ou o GetUserStatus do servidor local (quotaInfo por modelo).
   const configs = raw?.userStatus?.cascadeModelConfigData?.clientModelConfigs;
   const buckets = Array.isArray(raw?.buckets) ? raw.buckets
@@ -335,8 +336,46 @@ async function quotaWith(token) {
   }
 }
 
+const ANTIGRAVITY_UA = `antigravity/hub/2.9.1 ${process.platform === 'darwin' ? 'darwin' : 'linux'}/${process.arch === 'arm64' ? 'arm64' : 'amd64'}`;
+
+async function readAntigravityCliAuth(dir) {
+  const candidates = [
+    path.join(dir, 'antigravity-oauth-token'),
+    path.join(dir, 'antigravity-cli', 'antigravity-oauth-token'),
+    path.join(dir, '.gemini', 'antigravity-cli', 'antigravity-oauth-token'),
+    path.join(dir, 'oauth_creds.json'),
+  ];
+  for (const file of candidates) {
+    if (await fs.access(file).then(() => true, () => false)) return readJSON(file, PROVIDERS.antigravity.missing);
+  }
+  return null;
+}
+
+async function antigravityCli(auth) {
+  const accessToken = auth.token?.access_token ?? auth.access_token ?? auth.accessToken;
+  if (!accessToken) throw new Error('Entre com uma conta Google no Antigravity CLI (agy).');
+  const expiry = resetMs(auth.token?.expiry ?? auth.expiry_date ?? auth.expiresAt);
+  if (expiry && expiry < Date.now()) throw new Error('Login Antigravity expirado. Abra o agy neste perfil para renovar.');
+  const headers = { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json', 'User-Agent': ANTIGRAVITY_UA };
+  const codeAssist = await request('https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist', headers, {
+    method: 'POST',
+    body: JSON.stringify({ metadata: { ideType: 'ANTIGRAVITY', platform: 'PLATFORM_UNSPECIFIED', pluginType: 'GEMINI' } }),
+  });
+  const proj = codeAssist?.cloudaicompanionProject;
+  const projectId = auth.project_id ?? auth.projectId ?? (typeof proj === 'string' ? proj : proj?.id ?? proj?.projectId) ?? null;
+  const plan = codeAssist?.paidTier?.name ?? codeAssist?.currentTier?.name ?? codeAssist?.planInfo?.planType ?? null;
+  const raw = await request('https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary', headers, {
+    method: 'POST',
+    body: JSON.stringify(projectId ? { project: projectId } : {}),
+  });
+  return normalizeAntigravity(raw, plan);
+}
+
+
 async function antigravity(dir) {
-  if (path.resolve(dir) === antigravityDefaultDir()) {
+  const resolved = path.resolve(dir);
+  const home = os.homedir();
+  if (resolved === antigravityDefaultDir(home)) {
     const local = await antigravityLocal();
     if (local) return local;
   }
@@ -345,7 +384,11 @@ async function antigravity(dir) {
   for (const c of candidates) {
     if (await fs.access(c).then(() => true, () => false)) { dbFile = c; break; }
   }
-  if (!dbFile) throw new Error(PROVIDERS.antigravity.missing);
+  if (!dbFile) {
+    const cliAuth = await readAntigravityCliAuth(dir);
+    if (cliAuth) return antigravityCli(cliAuth);
+    throw new Error(PROVIDERS.antigravity.missing);
+  }
   let rawToken;
   try { rawToken = readSqliteItem(dbFile, 'antigravityUnifiedStateSync.oauthToken'); }
   catch { throw new Error('Não foi possível ler o login local do Antigravity.'); }

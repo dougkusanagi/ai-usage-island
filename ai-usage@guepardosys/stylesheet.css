@@ -29,6 +29,7 @@
 .ai-tile { width: 34px; height: 34px; border-radius: 10px; background-color: rgba(0,0,0,0.045); }
 .ai-logo { color: #1d1d1f; }
 .ai-claude-logo { color: #C15F3C; }
+.ai-antigravity-logo { color: #60BA7E; }
 .ai-badge { padding: 0; }
 .ai-badge-small { min-width: 12px; height: 12px; border-radius: 8px; border: 1.5px solid #0a0a0a; }
 .ai-badge-small StLabel { font-size: 7px; }

@@ -55,6 +55,9 @@ test('comando de login usa aspas simples e protege apóstrofo', () => {
   expect(A.loginCommand('codex', "C:\\o'k", 'C:\\h')).toBe("$env:CODEX_HOME='C:\\o''k'; codex login");
   expect(A.loginCommand('antigravity', '~/.config/Antigravity Trabalho', '/home/u')).toBe("antigravity --user-data-dir='/home/u/.config/Antigravity Trabalho'");
   expect(A.loginCommand('antigravity', 'C:\\Perfis\\Antigravity', 'C:\\h')).toBe("antigravity --user-data-dir='C:\\Perfis\\Antigravity'");
+  expect(A.loginCommand('antigravity', '~\\.gemini\\antigravity-cli', 'C:\\h')).toBe("$env:USERPROFILE='C:\\h'; $env:HOME='C:\\h'; $env:SSH_TTY='1'; agy");
+  expect(A.loginCommand('antigravity', '/srv/trabalho/.gemini/antigravity-cli', '/home/u')).toBe(
+    "$env:USERPROFILE='/srv/trabalho'; $env:HOME='/srv/trabalho'; $env:SSH_TTY='1'; agy");
   expect(A.loginCommand('codex', 'relativo')).toBe('');
 });
 

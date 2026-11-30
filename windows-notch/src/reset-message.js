@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const { expandPath } = require('./accounts');
+const { expandPath, antigravityCliHome } = require('./accounts');
 
 const FIVE_H = [240, 360];
 const RETRY_MS = 5 * 60e3;
@@ -26,6 +26,7 @@ function shouldSendResetMessage(usage, lastAttempt = 0, now = Date.now()) {
 function messageCommand(provider, mcp = '') {
   if (provider === 'codex') return ['exec', '--ephemeral', '--skip-git-repo-check', '--ignore-user-config', '--sandbox', 'read-only',
     '-c', 'approval_policy=never', '-c', 'model_reasoning_effort=low', '-'];
+  if (provider === 'antigravity') return ['--print', '--disable-slash-commands', '--effort', 'low'];
   return ['--print', '--no-session-persistence', '--tools', '', '--strict-mcp-config', '--mcp-config', mcp,
     '--setting-sources', '', '--disable-slash-commands', '--permission-mode', 'dontAsk',
     '--system-prompt', 'Responda brevemente. Não use ferramentas.'];
@@ -33,7 +34,7 @@ function messageCommand(provider, mcp = '') {
 
 // O app iniciado pelo menu Iniciar não herda o PATH do terminal.
 function cliDirs(env = process.env, home = os.homedir()) {
-  const extra = ['.local\\bin', '.bun\\bin', '.npm-global', '.volta\\bin', 'AppData\\Roaming\\npm', 'AppData\\Local\\pnpm'].map(d => path.join(home, d));
+  const extra = ['.local\\bin', '.bun\\bin', '.npm-global', '.volta\\bin', '.gemini\\bin', 'AppData\\Roaming\\npm', 'AppData\\Local\\pnpm'].map(d => path.join(home, d));
   return [...new Set([...(env.PATH ?? env.Path ?? '').split(path.delimiter).filter(Boolean), ...extra])];
 }
 function findCli(name, dirs = cliDirs()) {
@@ -45,7 +46,7 @@ function findCli(name, dirs = cliDirs()) {
 }
 
 function cliFailure(provider, diagnostic, status) {
-  const cli = provider === 'codex' ? 'Codex' : 'Claude';
+  const cli = provider === 'codex' ? 'Codex' : provider === 'antigravity' ? 'Antigravity' : 'Claude';
   if (/not logged in|authentication|unauthorized|invalid.{0,20}token|login required|please.{0,20}log ?in|oauth.{0,30}expired/i.test(diagnostic))
     return `Login ${cli} inválido ou expirado. Entre novamente pelo CLI no perfil cadastrado.`;
   if (/model.{0,80}(not found|not available|not supported|does not exist|invalid)|invalid.{0,30}model/i.test(diagnostic))
@@ -59,7 +60,7 @@ function cliFailure(provider, diagnostic, status) {
 
 const SECRET_ENV = ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN',
   'CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR', 'OPENAI_BASE_URL', 'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_USE_BEDROCK',
-  'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY', 'CLAUDECODE'];
+  'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY', 'CLAUDECODE', 'GEMINI_API_KEY', 'GOOGLE_API_KEY'];
 
 // Monta [executável, argumentos, opções]. Atalhos .cmd (npm) precisam do cmd.exe, com cada argumento entre aspas.
 function launchSpec(exe, args) {
@@ -71,8 +72,9 @@ function launchSpec(exe, args) {
 }
 
 async function sendResetMessage(account, { find = findCli, run = spawn } = {}) {
-  const exe = find(account.provider === 'codex' ? 'codex' : 'claude');
-  if (!exe) throw new Error(`CLI ${account.provider === 'codex' ? 'codex' : 'claude'} não encontrado. Instale-o ou coloque-o no PATH.`);
+  const cliName = account.provider === 'codex' ? 'codex' : account.provider === 'antigravity' ? 'agy' : 'claude';
+  const exe = find(cliName);
+  if (!exe) throw new Error(`CLI ${cliName} não encontrado. Instale-o ou coloque-o no PATH.`);
   // Pasta temporária vazia: o CLI não carrega instruções nem contexto de nenhum projeto.
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'aiqn-msg-'));
   try {
@@ -80,7 +82,13 @@ async function sendResetMessage(account, { find = findCli, run = spawn } = {}) {
     fs.writeFileSync(mcp, '{"mcpServers":{}}');
     const env = { ...process.env };
     for (const k of SECRET_ENV) delete env[k];
-    env[account.provider === 'codex' ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR'] = expandPath(account.profilePath);
+    if (account.provider === 'antigravity') {
+      const dir = expandPath(account.profilePath);
+      const h = antigravityCliHome(dir) ?? dir;
+      env.USERPROFILE = h; env.HOME = h; env.SSH_TTY = '1';
+    } else {
+      env[account.provider === 'codex' ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR'] = expandPath(account.profilePath);
+    }
     const [file, args, opts] = launchSpec(exe, messageCommand(account.provider, mcp));
     await new Promise((resolve, reject) => {
       let diag = '', done = false;

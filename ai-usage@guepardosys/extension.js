@@ -141,9 +141,9 @@ export default class AIUsageExtension extends Extension {
     }
     _logo(provider, size = 13) {
         return new St.Icon({gicon: Gio.FileIcon.new(Gio.File.new_for_path(`${this.path}/icons/${provider}-symbolic.svg`)), icon_size: size,
-            style_class: provider === 'openai' ? 'ai-logo-panel' : 'ai-claude-logo', y_align: Clutter.ActorAlign.CENTER});
+            style_class: provider === 'openai' ? 'ai-logo-panel' : provider === 'antigravity' ? 'ai-antigravity-logo' : 'ai-claude-logo', y_align: Clutter.ActorAlign.CENTER});
     }
-    // Closed notch: Claude on the left, Codex on the right, one ring per account (initials inside when a provider has several).
+    // Closed notch: Claude on the left, Codex and Antigravity on the right, one ring per account (initials inside when a provider has several).
     _buildTop() {
         this._top.destroy_all_children();
         const visible = this._accounts.list().filter(a => a.visible);
@@ -152,13 +152,17 @@ export default class AIUsageExtension extends Extension {
             this._top.add_child(new St.Icon({gicon: Gio.FileIcon.new(Gio.File.new_for_path(`${this.path}/icons/meters-symbolic.svg`)), icon_size: 14, style_class: 'ai-logo-panel'}));
             this._top.add_child(label('AI', 'ai-time'));
         }
-        const byProvider = {claude: visible.filter(a => a.provider === 'claude'), openai: visible.filter(a => a.provider === 'openai')};
+        const byProvider = {
+            claude: visible.filter(a => a.provider === 'claude'),
+            openai: visible.filter(a => a.provider === 'openai'),
+            antigravity: visible.filter(a => a.provider === 'antigravity'),
+        };
         this._pulse = new St.Widget({style_class: 'ai-pulse', y_align: Clutter.ActorAlign.CENTER});
         let first = true;
-        for (const provider of ['claude', 'openai']) {
+        for (const provider of ['claude', 'openai', 'antigravity']) {
             const list = byProvider[provider];
             if (!list.length) continue;
-            if (!first) this._top.add_child(this._pulse);
+            if (!first) this._top.add_child(this._pulse.get_parent() ? new St.Widget({style_class: 'ai-pulse', y_align: Clutter.ActorAlign.CENTER}) : this._pulse);
             first = false;
             const multi = list.length > 1, group = box(false, 'ai-top-group');
             const items = box(false, 'ai-top-items', {y_align: Clutter.ActorAlign.CENTER});
@@ -272,17 +276,18 @@ export default class AIUsageExtension extends Extension {
             const tile = new St.Bin({style_class: 'ai-empty-tile', x_align: Clutter.ActorAlign.CENTER, child: new St.Icon({gicon: Gio.FileIcon.new(Gio.File.new_for_path(`${this.path}/icons/meters-symbolic.svg`)), icon_size: 22})});
             empty.add_child(tile);
             empty.add_child(label('Seus limites, sempre à vista', 'ai-empty-title', {x_align: Clutter.ActorAlign.CENTER}));
-            empty.add_child(wrapped('Adicione um perfil autenticado do Codex ou do Claude para acompanhar quanto resta de cada plano.', 'ai-empty-text', {x_align: Clutter.ActorAlign.CENTER}));
+            empty.add_child(wrapped('Adicione um perfil autenticado do Codex, do Claude ou do Antigravity para acompanhar quanto resta de cada plano.', 'ai-empty-text', {x_align: Clutter.ActorAlign.CENTER}));
             const add = button('Adicionar conta', () => { this._editor = {}; this._go('editor'); }, 'list-add-symbolic', 'ai-button ai-primary');
             add.x_align = Clutter.ActorAlign.CENTER; empty.add_child(add); this._body.add_child(empty);
         }
-        for (const provider of ['claude', 'openai']) {
+        const providerNames = {claude: 'Claude', openai: 'Codex', antigravity: 'Antigravity'};
+        for (const provider of ['claude', 'openai', 'antigravity']) {
             const list = accounts.filter(a => a.provider === provider);
             if (!list.length) continue;
             const multi = list.length > 1, section = box(true, 'ai-prov');
             const head = box(false, 'ai-prov-head');
             head.add_child(this._logo(provider, 15));
-            head.add_child(label(provider === 'openai' ? 'Codex' : 'Claude', 'ai-prov-name'));
+            head.add_child(label(providerNames[provider], 'ai-prov-name'));
             const planOf = account => { const plan = this._refresh?.states.get(account.id)?.usage?.plan; return plan ? String(plan).replace(/^./, c => c.toUpperCase()) : null; };
             if (!multi && planOf(list[0])) head.add_child(label(planOf(list[0]), 'ai-plan'));
             head.add_child(new St.Widget({x_expand: true}));
@@ -407,7 +412,7 @@ export default class AIUsageExtension extends Extension {
         if (focus && body.contains(focus)) global.stage.set_key_focus(this._backButton);
         body.destroy_all_children();
         let provider = account.provider ?? 'openai';
-        const defaultPath = p => p === 'openai' ? '~/.codex' : '~/.claude';
+        const defaultPath = p => p === 'openai' ? '~/.codex' : p === 'antigravity' ? '~/.gemini/antigravity-cli' : '~/.claude';
         const field = (title, value, name = title) => {
             const entry = new St.Entry({text: value, can_focus: true, style_class: 'ai-entry', x_expand: true,
                 y_align: Clutter.ActorAlign.CENTER, accessible_name: name});
@@ -459,14 +464,14 @@ export default class AIUsageExtension extends Extension {
             if (!live) { live = identity({provider, ...now}, this.path); identityHolder.set_child(live); }
             else { live.update(now); }
             previewName.text = name.entry.text.trim() || 'Nome da conta';
-            previewSub.text = provider === 'openai' ? 'Codex' : 'Claude';
+            previewSub.text = provider === 'openai' ? 'Codex' : provider === 'antigravity' ? 'Antigravity' : 'Claude';
             for (const [swatch, value] of swatches) {
                 const on = value.toLowerCase() === color.entry.text.trim().toLowerCase();
                 swatch.get_child().visible = on;
                 if (on) swatch.add_style_class_name('selected'); else swatch.remove_style_class_name('selected');
             }
         };
-        let providerWidget = segmented('Serviço', [['openai', 'Codex'], ['claude', 'Claude']], provider, value => {
+        let providerWidget = segmented('Serviço', [['openai', 'Codex'], ['claude', 'Claude'], ['antigravity', 'Antigravity']], provider, value => {
             const old = provider; provider = value;
             if (path.entry.text === defaultPath(old)) path.entry.text = defaultPath(value);
             live = null; sync(); syncLogin();

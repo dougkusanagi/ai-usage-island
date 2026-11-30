@@ -63,3 +63,63 @@ export function normalizeClaude(raw) {
         used: extra.used_credits, limit: extra.monthly_limit, utilization: extra.utilization,
     } : null};
 }
+function antigravityCadence(bucket) {
+    const rawValues = bucket.window ? [bucket.window] : [bucket.bucketId ?? bucket.id, bucket.displayName ?? bucket.name];
+    for (const raw of rawValues) {
+        const s = String(raw ?? '').trim().toLowerCase().replaceAll('_', '-').replace(/\s+limit$/, '');
+        if (!s) continue;
+        if (/(?:^|[-/\s])(5\s*h(?:our|r)?s?|five[-/\s]?hour|session)(?:$|[-/\s])/.test(s)) return 300;
+        if (/(?:^|[-/\s])(weekly|week|7\s*d(?:ay)?s?|seven[-/\s]?day)(?:$|[-/\s])/.test(s)) return 10080;
+    }
+    return null;
+}
+function antigravityRemaining(bucket) {
+    const direct = bucket.remainingFraction ?? bucket.remaining_fraction ?? bucket.remaining?.remainingFraction ?? bucket.remaining?.remaining_fraction;
+    if (typeof direct === 'number' && Number.isFinite(direct)) return direct;
+    if (bucket.remaining?.case === 'remainingFraction' && typeof bucket.remaining.value === 'number' && Number.isFinite(bucket.remaining.value)) {
+        return bucket.remaining.value;
+    }
+    return null;
+}
+export function normalizeAntigravity(raw, plan = null) {
+    // Only the Gemini 5h and weekly windows are tracked; Claude/GPT/3P limits are ignored.
+    const payload = raw?.command?.data ?? raw?.response ?? raw?.summary ?? raw;
+    const groups = Array.isArray(payload?.groups) ? payload.groups : [];
+    const picked = new Map();
+    const isThirdParty = s => /\b(3p|third[-_\s]?party|claude|gpt)\b/i.test(s) || /(?:^|[-_])3p(?:$|[-_])/i.test(s);
+    for (const group of groups) {
+        const gName = String(group?.displayName ?? group?.display_name ?? group?.name ?? '').trim();
+        if (isThirdParty(gName)) continue;
+        const gIsGemini = /gemini/i.test(gName);
+        const gVersioned = gIsGemini && /\d/.test(gName);
+        for (const bucket of group?.buckets ?? []) {
+            if (!bucket || bucket.disabled) continue;
+            const bId = String(bucket.bucketId ?? bucket.bucket_id ?? bucket.id ?? '').trim();
+            const bName = String(bucket.displayName ?? bucket.display_name ?? bucket.name ?? '').trim();
+            if (isThirdParty(bId) || isThirdParty(bName)) continue;
+            const bIsGemini = /gemini/i.test(bId) || /gemini/i.test(bName);
+            if (!gIsGemini && !bIsGemini) continue;
+            const minutes = antigravityCadence(bucket);
+            if (minutes !== 300 && minutes !== 10080) continue;
+            const frac = antigravityRemaining(bucket);
+            if (frac === null) continue;
+            const rank = gVersioned ? 1 : 0;
+            const prev = picked.get(minutes);
+            if (prev && prev.rank <= rank) continue;
+            picked.set(minutes, {
+                rank,
+                window: {
+                    id: minutes === 300 ? 'gemini_five_hour' : 'gemini_weekly',
+                    label: minutes === 300 ? '5 horas' : 'Semanal',
+                    remaining: Math.max(0, Math.min(100, frac * 100)),
+                    reset: resetSeconds(bucket.resetTime ?? bucket.reset_time),
+                    minutes,
+                    kind: 'main',
+                },
+            });
+        }
+    }
+    const windows = [picked.get(300)?.window, picked.get(10080)?.window].filter(Boolean);
+    if (!windows.length) throw new Error('O Antigravity não informou limites de uso do Gemini.');
+    return {windows, primary: primaryWindow(windows), plan: plan ?? null};
+}

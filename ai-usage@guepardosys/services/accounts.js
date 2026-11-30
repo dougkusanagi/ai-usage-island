@@ -3,7 +3,7 @@ import {DEFAULT_RESET_PROMPT} from '../utils/session.js';
 import {initialsFor, cleanInitials} from '../utils/initials.js';
 import {expandPath} from './credentials.js';
 export function validateAccount(value) {
-    if (!['openai', 'claude'].includes(value.provider)) throw new Error('Provider inválido.');
+    if (!['openai', 'claude', 'antigravity'].includes(value.provider)) throw new Error('Provider inválido.');
     const name = String(value.name ?? '').trim().slice(0, 80);
     if (!name) throw new Error('Informe o nome da conta.');
     const profilePath = String(value.profilePath ?? '').trim();

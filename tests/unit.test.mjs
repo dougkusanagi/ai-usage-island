@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {initialsFor, cleanInitials} from '../ai-usage@guepardosys/utils/initials.js';
 import {formatReset, resetCompact, resetDetail, resetShort, updatedLabel} from '../ai-usage@guepardosys/utils/time.js';
-import {normalizeOpenAI, normalizeClaude, primaryWindow} from '../ai-usage@guepardosys/providers/normalize.js';
+import {normalizeOpenAI, normalizeClaude, normalizeAntigravity, primaryWindow} from '../ai-usage@guepardosys/providers/normalize.js';
 test('automatic initials preserve Unicode, first/last words and manual limit', () => {
     for (const [name, expected] of [['Bruno Almeida','BA'],['Loja Online','LO'],['Trabalho','TR'],['João Pedro Silva','JS'],['  Érica   Dias ','ÉD'],['','']]) assert.equal(initialsFor(name), expected);
     assert.equal(cleanInitials('abcd'), 'ABC');
@@ -105,4 +105,37 @@ test('login helper follows the provider and safely quotes profile directories', 
     assert.equal(loginCommand('openai', '~'), 'CODEX_HOME="$HOME" codex login');
     assert.equal(loginCommand('openai', "/tmp/$(touch nope)`id`"), "CODEX_HOME='/tmp/$(touch nope)`id`' codex login");
     assert.ok(loginCommand('openai', "/tmp/it's").includes("'\\''"));
+    assert.equal(loginCommand('antigravity', '~/.gemini/antigravity-cli'), 'HOME="$HOME" SSH_TTY=1 agy');
+    assert.equal(loginCommand('antigravity', '/tmp/ag-work'), "HOME='/tmp/ag-work' SSH_TTY=1 agy");
+});
+
+test('Antigravity keeps only Gemini 5h and weekly windows and ignores Claude/GPT', () => {
+    const result = normalizeAntigravity({
+        response: {
+            groups: [
+                {
+                    displayName: 'Claude and GPT',
+                    buckets: [
+                        {bucketId: '3p-5h', remainingFraction: 0.1, resetTime: '2026-11-24T22:00:00Z', window: '5h'},
+                        {bucketId: '3p-weekly', remainingFraction: 0.2, window: 'weekly'},
+                    ],
+                },
+                {
+                    displayName: 'Gemini',
+                    buckets: [
+                        {bucketId: 'gemini-weekly', remaining: {remainingFraction: 0.65}, resetTime: '2026-11-30T12:00:00Z', window: 'weekly'},
+                        {bucketId: 'gemini-5h', remainingFraction: 0.9, resetTime: '2026-11-24T23:00:00Z', window: '5h'},
+                    ],
+                },
+            ],
+        },
+    }, 'Google AI Pro');
+    assert.equal(result.plan, 'Google AI Pro');
+    assert.equal(result.windows.length, 2);
+    assert.equal(result.primary.label, '5 horas');
+    assert.equal(result.primary.remaining, 90);
+    assert.equal(result.windows[1].label, 'Semanal');
+    assert.equal(result.windows[1].remaining, 65);
+    assert.equal(result.primary.reset, Date.parse('2026-11-24T23:00:00Z') / 1000);
+    assert.throws(() => normalizeAntigravity({groups: [{displayName: 'Claude', buckets: [{bucketId: '3p-5h', remainingFraction: 0.5, window: '5h'}]}]}));
 });

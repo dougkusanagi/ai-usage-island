@@ -64,3 +64,31 @@ export async function claudeCredentials(account, cancellable) {
     }
     return {token: oauth.accessToken};
 }
+export async function antigravityCredentials(account, cancellable) {
+    const base = expandPath(account.profilePath);
+    const candidates = [
+        `${base}/antigravity-oauth-token`,
+        `${base}/antigravity-cli/antigravity-oauth-token`,
+        `${base}/.gemini/antigravity-cli/antigravity-oauth-token`,
+        `${base}/oauth_creds.json`,
+    ];
+    let auth = null;
+    for (const candidate of candidates) {
+        if (Gio.File.new_for_path(candidate).query_exists(null)) {
+            auth = await readJSON(candidate, cancellable);
+            break;
+        }
+    }
+    if (!auth) throw new Error('Credenciais Antigravity não encontradas neste perfil. Entre pelo CLI agy.');
+    const token = auth.token?.access_token ?? auth.access_token ?? auth.accessToken;
+    if (!token) throw new Error('Entre com uma conta Google neste perfil pelo Antigravity CLI (agy).');
+    const rawExpiry = auth.token?.expiry ?? auth.expiry_date ?? auth.expiresAt;
+    const expiryMs = typeof rawExpiry === 'number' ? (rawExpiry > 1e12 ? rawExpiry : rawExpiry * 1000)
+        : typeof rawExpiry === 'string' ? Date.parse(rawExpiry) : NaN;
+    if (Number.isFinite(expiryMs) && expiryMs < Date.now()) {
+        const error = new Error('Login Antigravity expirado. Abra o agy neste perfil para renovar.');
+        error.authentication = true;
+        throw error;
+    }
+    return {token, projectId: auth.project_id ?? auth.projectId ?? null};
+}

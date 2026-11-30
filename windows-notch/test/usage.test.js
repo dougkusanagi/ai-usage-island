@@ -1,5 +1,5 @@
 const { test, expect } = require('bun:test');
-const { normalizeClaude, normalizeOpenAI, normalizeAntigravity, extractAntigravityToken, resetMs, keepStale, backoffMs } = require('../src/usage');
+const { normalizeClaude, normalizeOpenAI, normalizeAntigravity, extractAntigravityToken, extractAntigravityRefreshToken, oauthClientCandidates, resetMs, keepStale, backoffMs } = require('../src/usage');
 
 test('Claude: 5h e semanal com restante calculado', () => {
   const r = normalizeClaude({ five_hour: { utilization: 38, resets_at: '2026-10-24T18:00:00Z' }, seven_day: { utilization: 19 } });
@@ -134,6 +134,9 @@ test('Antigravity: normaliza o resumo de cotas com 5 horas e semanal por grupo',
     ['Claude e GPT', '5 horas', 300, 100], ['Claude e GPT', 'Semanal', 10080, 100]]);
   expect(r.windows[1].reset).toBe(Date.parse('2026-12-01T19:34:13Z'));
   expect(() => normalizeAntigravity({ response: { groups: [] } })).toThrow('Antigravity');
+  // A API do Google devolve os grupos sem o envelope `response` do servidor local.
+  const cloud = normalizeAntigravity({ groups: [{ displayName: 'Gemini Models', buckets: [{ window: '5h', remainingFraction: 0.5 }] }] });
+  expect(cloud.windows.map(w => [w.group, w.remaining])).toEqual([['Gemini', 50]]);
 });
 
 test('Antigravity: normaliza o GetUserStatus do servidor local', () => {
@@ -147,4 +150,20 @@ test('Antigravity: normaliza o GetUserStatus do servidor local', () => {
   ] } } });
   expect(r.windows.map(w => [w.group, w.remaining])).toEqual([['Gemini', 64], ['Claude + GPT-OSS', 100]]);
   expect(r.windows[0].reset).toBe(Date.parse(reset));
+});
+
+test('Antigravity: lê o token de renovação do login salvo', () => {
+  const inner = Buffer.from('\x0a\x20ya29.access_token_1234567890\x1a\x281//0abcdefghijklmnopqrstuvwxyz_-123', 'latin1').toString('base64');
+  const raw = Buffer.from(`\x0a\x05oauth\x12${inner}`, 'latin1').toString('base64');
+  expect(extractAntigravityRefreshToken(raw)).toBe('1//0abcdefghijklmnopqrstuvwxyz_-123');
+  expect(extractAntigravityRefreshToken('{"refresh_token":"1//json"}')).toBe('1//json');
+  expect(extractAntigravityRefreshToken('')).toBeNull();
+});
+
+test('Antigravity: separa clientes OAuth das strings coladas do binário', () => {
+  const id = `123456789-${'a'.repeat(32)}.apps.googleusercontent.com`;
+  const secret = `GOCSPX-${'B'.repeat(28)}`;
+  const pairs = oauthClientCandidates(`xx${id}yy${secret}continua_sem_separador`);
+  expect(pairs).toEqual([{ id, secret }]);
+  expect(oauthClientCandidates('nada')).toEqual([]);
 });

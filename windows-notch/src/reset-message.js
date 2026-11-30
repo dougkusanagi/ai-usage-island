@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const { expandPath, antigravityHome } = require('./accounts');
+const { expandPath, antigravityCliHome } = require('./accounts');
 
 const FIVE_H = [240, 360];
 const RETRY_MS = 5 * 60e3;
@@ -83,7 +83,8 @@ async function sendResetMessage(account, { find = findCli, run = spawn } = {}) {
     const env = { ...process.env };
     for (const k of SECRET_ENV) delete env[k];
     if (account.provider === 'antigravity') {
-      const h = antigravityHome(expandPath(account.profilePath));
+      const dir = expandPath(account.profilePath);
+      const h = antigravityCliHome(dir) ?? dir;
       env.USERPROFILE = h; env.HOME = h; env.SSH_TTY = '1';
     } else {
       env[account.provider === 'codex' ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR'] = expandPath(account.profilePath);

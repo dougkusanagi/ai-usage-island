@@ -1,6 +1,6 @@
 # 0008. Renomear o repositório para ai-notch
 
-- Status: Aceito
+- Status: Substituído por 0011
 - Data: 2026-11-01
 
 ## Contexto

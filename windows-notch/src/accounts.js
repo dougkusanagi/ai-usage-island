@@ -95,13 +95,13 @@ function fromProfiles(profiles, home = os.homedir()) {
   });
 }
 
-// Comando de PowerShell para entrar nesta conta, com o diretório como dado entre aspas simples.
+// Comando para entrar na conta. No PowerShell, diretórios são dados entre aspas simples.
 function loginCommand(provider, profilePath, home = os.homedir()) {
   let dir;
   try { dir = expandPath(profilePath, home); } catch { return ''; }
+  if (provider === 'antigravity') return 'agy';
   const q = `'${dir.replaceAll("'", "''")}'`;
   if (provider === 'codex') return `$env:CODEX_HOME=${q}; codex login`;
-  if (provider === 'antigravity') return `antigravity --user-data-dir=${q}`;
   return `$env:CLAUDE_CONFIG_DIR=${q}; claude`;
 }
 

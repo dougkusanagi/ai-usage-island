@@ -115,6 +115,37 @@ function extractAntigravityToken(rawValue) {
   } catch { return null; }
 }
 
+// Texto do payload do login com as camadas de base64 abertas (protobuf com base64 interno).
+function antigravityPayloadText(rawValue) {
+  if (!rawValue || typeof rawValue !== 'string') return '';
+  const trimmed = rawValue.trim();
+  if (trimmed.startsWith('{')) return trimmed;
+  let text = trimmed;
+  try {
+    const decoded = Buffer.from(trimmed, 'base64').toString('latin1');
+    text += '\n' + decoded;
+    for (const chunk of decoded.match(/[A-Za-z0-9+/=]{40,}/g) ?? []) text += '\n' + Buffer.from(chunk, 'base64').toString('latin1');
+  } catch { /* valor sem base64: usa o texto como está */ }
+  return text;
+}
+
+// Token de renovação do Google (não expira em 1 hora como o de acesso).
+function extractAntigravityRefreshToken(rawValue) {
+  const text = antigravityPayloadText(rawValue);
+  if (text.startsWith('{')) {
+    try { const j = JSON.parse(text); return j.refresh_token || j.refreshToken || null; } catch { return null; }
+  }
+  return text.match(/1\/\/[A-Za-z0-9_-]{20,}/)?.[0] ?? null;
+}
+
+// Clientes OAuth embutidos no app. As strings do binário não têm separador, então o segredo
+// tem tamanho fixo (GOCSPX- + 28) e o ID termina no domínio.
+function oauthClientCandidates(text) {
+  const ids = [...new Set(text.match(/\d{6,}-[a-z0-9]{32}\.apps\.googleusercontent\.com/g) ?? [])];
+  const secrets = [...new Set((text.match(/GOCSPX-[A-Za-z0-9_-]{28}/g) ?? []))];
+  return ids.flatMap(id => secrets.map(secret => ({ id, secret })));
+}
+
 function antigravityGroupLabel(modelId) {
   const id = String(modelId ?? '').toLowerCase();
   if (id.includes('claude')) return 'Claude';
@@ -127,7 +158,7 @@ function antigravityGroupLabel(modelId) {
 // Resumo de cotas (RetrieveUserQuotaSummary): cada grupo de modelos tem um limite de 5 horas e um semanal.
 function normalizeAntigravitySummary(raw) {
   const windows = [];
-  for (const g of raw?.response?.groups ?? []) {
+  for (const g of (raw?.response ?? raw)?.groups ?? []) {
     const group = String(g.displayName ?? 'Modelos').replace(/\s+models?$/i, '').replace(/\band\b/gi, 'e');
     const order = { '5h': 0, weekly: 1 };
     const buckets = (g.buckets ?? []).filter(b => typeof b?.remainingFraction === 'number' && b.window in order)
@@ -143,7 +174,7 @@ function normalizeAntigravitySummary(raw) {
 }
 
 function normalizeAntigravity(raw) {
-  if (Array.isArray(raw?.response?.groups)) return normalizeAntigravitySummary(raw);
+  if (Array.isArray((raw?.response ?? raw)?.groups)) return normalizeAntigravitySummary(raw);
   // Aceita a resposta da API (buckets) ou o GetUserStatus do servidor local (quotaInfo por modelo).
   const configs = raw?.userStatus?.cascadeModelConfigData?.clientModelConfigs;
   const buckets = Array.isArray(raw?.buckets) ? raw.buckets
@@ -230,6 +261,80 @@ async function antigravityLocal() {
   return null;
 }
 
+// Pastas de instalação do app, onde ficam os clientes OAuth usados para renovar o login.
+async function antigravityInstallDirs(home = os.homedir()) {
+  const dirs = [];
+  if (process.env.ANTIGRAVITY_INSTALL_DIR) dirs.push(process.env.ANTIGRAVITY_INSTALL_DIR);
+  for (const dir of (process.env.PATH ?? '').split(path.delimiter).filter(Boolean)) {
+    for (const name of process.platform === 'win32' ? ['antigravity.cmd', 'Antigravity.exe'] : ['antigravity']) {
+      const real = await fs.realpath(path.join(dir, name)).catch(() => null);
+      if (real) dirs.push(path.dirname(real), path.dirname(path.dirname(real)));
+    }
+  }
+  if (process.platform === 'win32') {
+    dirs.push(path.join(process.env.LOCALAPPDATA ?? path.join(home, 'AppData', 'Local'), 'Programs', 'Antigravity'));
+  } else {
+    dirs.push(path.join(home, '.local', 'opt', 'antigravity'), '/opt/antigravity', '/opt/Antigravity', '/usr/share/antigravity');
+  }
+  return [...new Set(dirs)];
+}
+
+async function antigravityClientFiles() {
+  const files = [];
+  for (const dir of await antigravityInstallDirs()) {
+    for (const bin of [path.join(dir, 'resources', 'bin'), path.join(dir, 'resources', 'app', 'extensions', 'antigravity', 'bin')]) {
+      for (const name of await fs.readdir(bin).catch(() => [])) if (name.startsWith('language_server')) files.push(path.join(bin, name));
+    }
+  }
+  return files;
+}
+
+// Tokens renovados ficam só em memória, por token de renovação.
+const antigravityTokens = new Map();
+let antigravityClient = null;
+
+async function refreshWith(client, refreshToken) {
+  const res = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ client_id: client.id, client_secret: client.secret, refresh_token: refreshToken, grant_type: 'refresh_token' }),
+    redirect: 'manual',
+    signal: AbortSignal.timeout(20000),
+  });
+  if (!res.ok) return null;
+  const j = await res.json();
+  return typeof j.access_token === 'string' ? { token: j.access_token, expires: Date.now() + ((j.expires_in ?? 3600) - 120) * 1000 } : null;
+}
+
+// Pede um token de acesso novo ao Google, sem abrir o app.
+async function refreshAntigravity(refreshToken) {
+  const cached = antigravityTokens.get(refreshToken);
+  if (cached && cached.expires > Date.now()) return cached.token;
+  const clients = antigravityClient ? [antigravityClient] : [];
+  if (!clients.length) {
+    for (const file of await antigravityClientFiles()) {
+      const text = await fs.readFile(file, 'latin1').catch(() => '');
+      clients.push(...oauthClientCandidates(text));
+    }
+  }
+  for (const client of clients) {
+    const got = await refreshWith(client, refreshToken).catch(() => null);
+    if (got) { antigravityClient = client; antigravityTokens.set(refreshToken, got); return got.token; }
+  }
+  return null;
+}
+
+// A API só aceita o pedido com o User-Agent do app. O resumo traz 5 horas e semanal.
+async function quotaWith(token) {
+  const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'User-Agent': 'antigravity' };
+  const base = 'https://cloudcode-pa.googleapis.com/v1internal:';
+  try { return await request(`${base}retrieveUserQuotaSummary`, headers, { method: 'POST', body: '{}' }); }
+  catch (e) {
+    if (/Login recusado|Muitas consultas/.test(e.message)) throw e;
+    return request(`${base}retrieveUserQuota`, headers, { method: 'POST', body: '{}' });
+  }
+}
+
 async function antigravity(dir) {
   if (path.resolve(dir) === antigravityDefaultDir()) {
     const local = await antigravityLocal();
@@ -244,17 +349,20 @@ async function antigravity(dir) {
   let rawToken;
   try { rawToken = readSqliteItem(dbFile, 'antigravityUnifiedStateSync.oauthToken'); }
   catch { throw new Error('Não foi possível ler o login local do Antigravity.'); }
-  const token = extractAntigravityToken(rawToken);
-  if (!token) throw new Error('Abra o Antigravity para ver os limites.');
+  const refreshToken = extractAntigravityRefreshToken(rawToken);
+  const cached = refreshToken && antigravityTokens.get(refreshToken);
+  const token = cached && cached.expires > Date.now() ? cached.token : extractAntigravityToken(rawToken);
+  if (!token && !refreshToken) throw new Error('Entre no Antigravity para ver os limites.');
   let raw;
   try {
-    raw = await request('https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota',
-    { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    { method: 'POST', body: '{}' });
+    if (!token) throw new Error('Login recusado.');
+    raw = await quotaWith(token);
   } catch (e) {
-    // O token salvo expira em cerca de 1 hora; só o app aberto o renova.
-    if (/Login recusado/.test(e.message)) throw new Error('Abra o Antigravity para atualizar os limites.');
-    throw e;
+    // O token salvo expira em cerca de 1 hora; renova com o token de renovação.
+    if (!/Login recusado/.test(e.message)) throw e;
+    const fresh = refreshToken && await refreshAntigravity(refreshToken);
+    if (!fresh) throw new Error('Não foi possível renovar o login do Antigravity. Entre novamente no app.');
+    raw = await quotaWith(fresh);
   }
   return normalizeAntigravity(raw);
 }
@@ -383,4 +491,4 @@ async function fetchAll(home, previous = [], { providers, gapMs = 0, accounts } 
   return done.flat();
 }
 
-module.exports = { keepStale, backoffMs, normalizeClaude, normalizeOpenAI, normalizeAntigravity, extractAntigravityToken, resetMs, profileName, initialsOf, loginCommand, discoverProfiles, fetchAll, demo };
+module.exports = { keepStale, backoffMs, normalizeClaude, normalizeOpenAI, normalizeAntigravity, extractAntigravityToken, extractAntigravityRefreshToken, oauthClientCandidates, resetMs, profileName, initialsOf, loginCommand, discoverProfiles, fetchAll, demo };

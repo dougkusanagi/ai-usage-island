@@ -1,4 +1,4 @@
-# AI Usage para GNOME Shell
+# AI Usage Island (extensão GNOME Shell)
 
 Extensão nativa em GJS para acompanhar **limites reais de assinatura** de N contas Codex/OpenAI e Claude, com um indicador na barra superior, entre Atividades e a data/hora, com um anel por conta, que abre os detalhes ao clicar e mostra todas as janelas, resets e ajustes. Mesmo visual do [app para Windows](windows-notch/README.md). Superfícies sólidas, sem blur (seguro para o compositor), tema claro/escuro e ajustes que seguem a cor de destaque do sistema.
 

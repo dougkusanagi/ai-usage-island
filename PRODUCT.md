@@ -1,4 +1,4 @@
-# AI Usage
+# AI Usage Island
 <!-- impeccable:product-schema 1 -->
 ## Platform
 Native GNOME Shell desktop extension.

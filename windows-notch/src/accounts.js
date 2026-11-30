@@ -99,7 +99,7 @@ function fromProfiles(profiles, home = os.homedir()) {
 function loginCommand(provider, profilePath, home = os.homedir()) {
   let dir;
   try { dir = expandPath(profilePath, home); } catch { return ''; }
-  if (provider === 'antigravity') return 'agy';
+  if (provider === 'antigravity') return 'agy acp --login';
   const q = `'${dir.replaceAll("'", "''")}'`;
   if (provider === 'codex') return `$env:CODEX_HOME=${q}; codex login`;
   return `$env:CLAUDE_CONFIG_DIR=${q}; claude`;

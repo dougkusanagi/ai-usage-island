@@ -1,5 +1,5 @@
 const { test, expect } = require('bun:test');
-const { normalizeClaude, normalizeOpenAI, normalizeAntigravity, extractAntigravityToken, extractAntigravityRefreshToken, oauthClientCandidates, resetMs, keepStale, backoffMs } = require('../src/usage');
+const { normalizeClaude, normalizeOpenAI, normalizeResetCredits, normalizeAntigravity, extractAntigravityToken, extractAntigravityRefreshToken, oauthClientCandidates, resetMs, keepStale, backoffMs } = require('../src/usage');
 
 test('Claude: 5h e semanal com restante calculado', () => {
   const r = normalizeClaude({ five_hour: { utilization: 38, resets_at: '2026-10-24T18:00:00Z' }, seven_day: { utilization: 19 } });
@@ -19,6 +19,21 @@ test('Codex: janelas primária e secundária, reset em segundos', () => {
   expect(r.plan).toBe('plus');
   expect(r.windows.map(w => [w.label, w.remaining])).toEqual([['5 horas', 12], ['Semanal', 0]]);
   expect(r.windows[0].reset).toBe(1793000000 * 1000);
+  expect(r.resetCredits).toEqual([]);
+});
+
+test('Codex: normaliza créditos de redefinição disponíveis ordenados por expiração', () => {
+  const now = Date.parse('2026-12-01T12:00:00Z');
+  const credits = normalizeResetCredits({
+    credits: [
+      { id: 'late', status: 'available', is_supported_by_plan: true, title: 'Full reset', expires_at: '2026-12-26T06:30:31Z' },
+      { id: 'soon', status: 'available', is_supported_by_plan: true, title: 'Full reset', expires_at: '2026-12-03T12:00:00Z' },
+      { id: 'used', status: 'redeemed', is_supported_by_plan: true, title: 'Full reset', expires_at: '2026-12-02T12:00:00Z' },
+      { id: 'past', status: 'available', is_supported_by_plan: true, title: 'Full reset', expires_at: '2026-11-30T12:00:00Z' },
+    ],
+  }, now);
+  expect(credits.map(c => c.id)).toEqual(['soon', 'late']);
+  expect(credits[0].expiresAt).toBe(Date.parse('2026-12-03T12:00:00Z'));
 });
 
 test('resetMs aceita ms, segundos e texto inválido', () => {

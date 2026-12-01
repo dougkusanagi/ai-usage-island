@@ -26,7 +26,16 @@ function normalizeClaude(raw) {
   return { windows };
 }
 
-function normalizeOpenAI(raw) {
+function normalizeResetCredits(raw, now = Date.now()) {
+  const list = Array.isArray(raw?.credits) ? raw.credits : [];
+  return list
+    .filter(c => c && c.status === 'available' && c.is_supported_by_plan !== false)
+    .map(c => ({ id: c.id ?? null, title: c.title ?? 'Redefinição de limite', expiresAt: resetMs(c.expires_at ?? c.expiresAt) }))
+    .filter(c => Number.isFinite(c.expiresAt) && c.expiresAt > now)
+    .sort((a, b) => a.expiresAt - b.expiresAt);
+}
+
+function normalizeOpenAI(raw, creditsRaw = null, now = Date.now()) {
   const rate = raw.rate_limit ?? raw.rate_limits ?? {};
   const windows = [
     toWindow('5 horas', rate.primary_window ?? rate.primary, 300),
@@ -37,7 +46,8 @@ function normalizeOpenAI(raw) {
     else if (w.minutes !== 300) w.label = `${Math.round(w.minutes / 60)} horas`;
   }
   if (!windows.length) throw new Error('O Codex não informou limites de uso.');
-  return { windows, plan: raw.plan_type ?? null };
+  const resetCredits = creditsRaw ? normalizeResetCredits(creditsRaw, now) : [];
+  return { windows, plan: raw.plan_type ?? null, resetCredits };
 }
 
 async function readJSON(file, missing) {
@@ -86,9 +96,14 @@ async function codex(dir) {
   const auth = await readJSON(path.join(dir, 'auth.json'), PROVIDERS.codex.missing);
   const t = auth.tokens;
   if (!t?.access_token) throw new Error('Entre com uma assinatura ChatGPT no Codex CLI.');
-  const raw = await request('https://chatgpt.com/backend-api/wham/usage',
-    { Authorization: `Bearer ${t.access_token}`, 'ChatGPT-Account-Id': t.account_id });
-  return normalizeOpenAI(raw);
+  const headers = { Authorization: `Bearer ${t.access_token}`, 'ChatGPT-Account-Id': t.account_id };
+  const raw = await request('https://chatgpt.com/backend-api/wham/usage', headers);
+  let creditsRaw = null;
+  if ((raw.rate_limit_reset_credits?.available_count ?? 0) > 0) {
+    try { creditsRaw = await request('https://chatgpt.com/backend-api/wham/rate-limit-reset-credits', headers); }
+    catch { creditsRaw = null; }
+  }
+  return normalizeOpenAI(raw, creditsRaw);
 }
 
 function extractAntigravityToken(rawValue) {
@@ -534,4 +549,4 @@ async function fetchAll(home, previous = [], { providers, gapMs = 0, accounts } 
   return done.flat();
 }
 
-module.exports = { keepStale, backoffMs, normalizeClaude, normalizeOpenAI, normalizeAntigravity, extractAntigravityToken, extractAntigravityRefreshToken, oauthClientCandidates, resetMs, profileName, initialsOf, loginCommand, discoverProfiles, fetchAll, demo };
+module.exports = { keepStale, backoffMs, normalizeClaude, normalizeOpenAI, normalizeResetCredits, normalizeAntigravity, extractAntigravityToken, extractAntigravityRefreshToken, oauthClientCandidates, resetMs, profileName, initialsOf, loginCommand, discoverProfiles, fetchAll, demo };

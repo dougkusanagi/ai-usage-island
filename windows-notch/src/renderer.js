@@ -77,20 +77,35 @@ function resetTitle(w, pace = null) {
   return pace === null ? base : `${base} · ritmo constante: ${Math.round(pace)}% restante`;
 }
 
+function formatExpiry(ms) {
+  return new Date(ms).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+}
+
 function label(a) {
   const w = mainWindow(a);
-  return `${PROVIDERS[a.provider].name} ${a.name}: ${a.ok ? `${Math.round(w.remaining)}% restante${a.stale ? ' (desatualizado)' : ''}` : a.error}`;
+  const base = `${PROVIDERS[a.provider].name} ${a.name}: ${a.ok ? `${Math.round(w.remaining)}% restante${a.stale ? ' (desatualizado)' : ''}` : a.error}`;
+  const expiring = expiringResetCredits(a);
+  if (!expiring.length) return base;
+  const next = expiring[0];
+  return expiring.length === 1
+    ? `${base} · 1 redefinição expira em ${relTime(next.expiresAt)}`
+    : `${base} · ${expiring.length} redefinições perto de expirar (próxima em ${relTime(next.expiresAt)})`;
 }
 
 function renderCompact(byProv) {
+  let anyExpiring = false;
   for (const p of Object.keys(PROVIDERS)) {
     const list = byProv[p];
     const items = $(`.group[data-p="${p}"] .items`);
     const multi = list.length > 1;
     items.replaceChildren(...list.map(a => {
-      const chip = el('span', a.ok && !a.stale ? 'chip' : 'chip err');
+      const expiring = expiringResetCredits(a).length > 0;
+      if (expiring) anyExpiring = true;
+      const chip = el('span', `${a.ok && !a.stale ? 'chip' : 'chip err'}${expiring ? ' reset-soon' : ''}`);
       chip.title = label(a);
-      chip.append(ring(a, multi));
+      const r = ring(a, multi);
+      if (expiring) r.append(el('span', 'soon-dot'));
+      chip.append(r);
       if (!multi) {
         const w = mainWindow(a);
         chip.append(el('b', null, w ? `${a.stale ? '!' : ''}${Math.round(w.remaining)}%` : '--'));
@@ -99,6 +114,8 @@ function renderCompact(byProv) {
     }));
     $(`.group[data-p="${p}"]`).hidden = !list.length;
   }
+  $('#pulse').classList.toggle('soon', anyExpiring);
+  $('#pulse').title = anyExpiring ? 'Há redefinições de limite perto de expirar' : '';
 }
 
 function windowRow(w) {
@@ -153,6 +170,16 @@ function renderPanel(byProv) {
       if (a.ok && a.stale) acc.append(el('p', 'error stale', `Dados desatualizados: ${a.error}`));
       if (a.resetMsg?.sending) acc.append(el('p', 'error', 'Enviando a mensagem após o reset…'));
       else if (a.resetMsg?.ok === false) acc.append(el('p', 'error stale', `Mensagem após o reset não enviada: ${a.resetMsg.error}`));
+      const expiring = expiringResetCredits(a);
+      if (expiring.length) {
+        const next = expiring[0];
+        const msg = expiring.length === 1
+          ? `Redefinição expira em ${relTime(next.expiresAt)} (${formatExpiry(next.expiresAt)})`
+          : `${expiring.length} redefinições perto de expirar · próxima em ${relTime(next.expiresAt)}`;
+        const warn = el('p', 'reset-credit-warn', msg);
+        warn.title = expiring.map(c => `${c.title}: expira em ${formatExpiry(c.expiresAt)}`).join('\n');
+        acc.append(warn);
+      }
       // Antigravity: as cotas vêm por grupo de modelos, com um título antes de cada grupo.
       if (a.ok) a.windows.forEach((w, i) => {
         if (w.group && w.group !== a.windows[i - 1]?.group) acc.append(el('p', 'win-group', w.group));

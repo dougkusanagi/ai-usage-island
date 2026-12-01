@@ -73,11 +73,18 @@ body {
 .ring .val { stroke-linecap: round; stroke-dasharray: 100; stroke-dashoffset: 100;
   transition: stroke-dashoffset .8s var(--ease), stroke .3s; }
 .ring i { position: relative; font: 700 7px/1 "Segoe UI", sans-serif; font-style: normal; letter-spacing: -.2px; }
+.ring .soon-dot {
+  position: absolute; top: -1px; right: -1px; width: 5px; height: 5px; border-radius: 50%;
+  background: var(--warn); box-shadow: 0 0 0 1.5px var(--bg);
+  animation: soon-pulse 2s ease-in-out infinite;
+}
 .chip.err .ring i { color: var(--bad); }
 
 .dot { width: 4px; height: 4px; border-radius: 50%; background: var(--muted); opacity: .4; }
-.dot.busy { animation: pulse 1s ease-in-out infinite; }
+.dot.soon { background: var(--warn); opacity: .95; animation: soon-pulse 2s ease-in-out infinite; }
+.dot.busy { background: var(--muted); animation: pulse 1s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: 1; transform: scale(1.4); } }
+@keyframes soon-pulse { 50% { opacity: .45; transform: scale(.85); } }
 
 /* Aberto: altura definida pelo conteúdo */
 .panel {
@@ -107,6 +114,14 @@ body {
 .row .lbl { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row .pct { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
 .row .reset { color: var(--muted); font-size: 10.5px; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.reset-credit-warn {
+  color: var(--warn); font-size: 10.5px; font-weight: 600; line-height: 1.35;
+  display: flex; align-items: center; gap: 5px;
+}
+.reset-credit-warn::before {
+  content: ""; width: 5px; height: 5px; border-radius: 50%; flex: none;
+  background: var(--warn); animation: soon-pulse 2s ease-in-out infinite;
+}
 .bar { height: 5px; border-radius: 3px; background: var(--track); position: relative; }
 .bar > i { position: absolute; inset: 0 auto 0 0; border-radius: 3px; transition: width .8s var(--ease); }
 .bar > .pace {

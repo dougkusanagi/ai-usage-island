@@ -21,7 +21,23 @@ export function primaryWindow(windows) {
         windows.find(w => w.kind !== 'scoped' && w.minutes === 10080) ??
         windows.find(w => w.kind !== 'scoped') ?? windows[0] ?? null;
 }
-export function normalizeOpenAI(raw) {
+export const RESET_CREDIT_SOON_SECONDS = 3 * 24 * 60 * 60;
+
+export function normalizeResetCredits(raw, nowSeconds = Date.now() / 1000) {
+    const list = Array.isArray(raw?.credits) ? raw.credits : [];
+    return list
+        .filter(c => c && c.status === 'available' && c.is_supported_by_plan !== false)
+        .map(c => ({id: c.id ?? null, title: c.title ?? 'Redefinição de limite', expiresAt: resetSeconds(c.expires_at ?? c.expiresAt)}))
+        .filter(c => Number.isFinite(c.expiresAt) && c.expiresAt > nowSeconds)
+        .sort((a, b) => a.expiresAt - b.expiresAt);
+}
+
+export function expiringResetCredits(usage, nowSeconds = Date.now() / 1000, thresholdSeconds = RESET_CREDIT_SOON_SECONDS) {
+    if (!Array.isArray(usage?.resetCredits)) return [];
+    return usage.resetCredits.filter(c => Number.isFinite(c?.expiresAt) && c.expiresAt > nowSeconds && c.expiresAt - nowSeconds <= thresholdSeconds);
+}
+
+export function normalizeOpenAI(raw, creditsRaw = null, nowSeconds = Date.now() / 1000) {
     const windows = [];
     const add = (rate, prefix = '', scoped = false) => {
         if (!rate) return;
@@ -37,7 +53,8 @@ export function normalizeOpenAI(raw) {
     add(raw.rate_limit ?? raw.rate_limits);
     for (const rate of raw.additional_rate_limits ?? []) add(rate.rate_limit, `${rate.limit_name ?? rate.limit_id ?? 'Adicional'} · `, true);
     if (!windows.length) throw new Error('O provider não retornou limites de assinatura compatíveis.');
-    return {windows, primary: primaryWindow(windows), plan: raw.plan_type ?? null};
+    const resetCredits = creditsRaw ? normalizeResetCredits(creditsRaw, nowSeconds) : [];
+    return {windows, primary: primaryWindow(windows), plan: raw.plan_type ?? null, resetCredits};
 }
 export function normalizeClaude(raw) {
     // Only the session (5h) and weekly windows are real limits. Other top-level

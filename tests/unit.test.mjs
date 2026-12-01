@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {initialsFor, cleanInitials} from '../ai-usage@guepardosys/utils/initials.js';
 import {formatReset, resetCompact, resetDetail, resetShort, updatedLabel} from '../ai-usage@guepardosys/utils/time.js';
-import {normalizeOpenAI, normalizeClaude, normalizeAntigravity, primaryWindow} from '../ai-usage@guepardosys/providers/normalize.js';
+import {normalizeOpenAI, normalizeResetCredits, expiringResetCredits, normalizeClaude, normalizeAntigravity, primaryWindow} from '../ai-usage@guepardosys/providers/normalize.js';
 test('automatic initials preserve Unicode, first/last words and manual limit', () => {
     for (const [name, expected] of [['Bruno Almeida','BA'],['Loja Online','LO'],['Trabalho','TR'],['João Pedro Silva','JS'],['  Érica   Dias ','ÉD'],['','']]) assert.equal(initialsFor(name), expected);
     assert.equal(cleanInitials('abcd'), 'ABC');
@@ -107,6 +107,21 @@ test('login helper follows the provider and safely quotes profile directories', 
     assert.ok(loginCommand('openai', "/tmp/it's").includes("'\\''"));
     assert.equal(loginCommand('antigravity', '~/.gemini/antigravity-cli'), 'HOME="$HOME" SSH_TTY=1 agy');
     assert.equal(loginCommand('antigravity', '/tmp/ag-work'), "HOME='/tmp/ag-work' SSH_TTY=1 agy");
+});
+
+test('Codex reset credits filter available upcoming expiries within 3 days', () => {
+    const now = Date.parse('2026-12-01T12:00:00Z') / 1000;
+    const credits = normalizeResetCredits({
+        credits: [
+            {id: 'late', status: 'available', is_supported_by_plan: true, title: 'Full reset', expires_at: '2026-12-26T06:30:31Z'},
+            {id: 'soon', status: 'available', is_supported_by_plan: true, title: 'Full reset', expires_at: '2026-12-03T12:00:00Z'},
+            {id: 'used', status: 'redeemed', is_supported_by_plan: true, title: 'Full reset', expires_at: '2026-12-02T12:00:00Z'},
+            {id: 'past', status: 'available', is_supported_by_plan: true, title: 'Full reset', expires_at: '2026-11-30T12:00:00Z'},
+        ],
+    }, now);
+    assert.deepEqual(credits.map(c => c.id), ['soon', 'late']);
+    const expiring = expiringResetCredits({resetCredits: credits}, now);
+    assert.deepEqual(expiring.map(c => c.id), ['soon']);
 });
 
 test('Antigravity keeps only Gemini 5h and weekly windows and ignores Claude/GPT', () => {

@@ -113,3 +113,13 @@ test('envia o prompt pela entrada padrão, sem expor variáveis de chave', async
   expect(seen.args).toContain('--print');
   await expect(R.sendResetMessage({ provider: 'codex', profilePath: 'C:\\p', resetPrompt: 'x' }, { find: () => null })).rejects.toThrow('não encontrado');
 });
+
+test('findCli no Linux acha executável sem extensão', () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const R = require('../src/reset-message');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cli-'));
+  fs.writeFileSync(path.join(dir, 'claude'), '#!/bin/sh\n', { mode: 0o755 });
+  expect(R.findCli('claude', [dir], 'linux')).toBe(path.join(dir, 'claude'));
+  expect(R.findCli('codex', [dir], 'linux')).toBeNull();
+  fs.rmSync(dir, { recursive: true });
+});

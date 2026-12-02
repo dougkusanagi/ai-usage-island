@@ -33,14 +33,22 @@ function messageCommand(provider, mcp = '') {
 }
 
 // O app iniciado pelo menu Iniciar não herda o PATH do terminal.
-function cliDirs(env = process.env, home = os.homedir()) {
-  const extra = ['.local\\bin', '.bun\\bin', '.npm-global', '.volta\\bin', '.gemini\\bin', 'AppData\\Roaming\\npm', 'AppData\\Local\\pnpm'].map(d => path.join(home, d));
+function cliDirs(env = process.env, home = os.homedir(), platform = process.platform) {
+  const rel = platform === 'win32'
+    ? ['.local\\bin', '.bun\\bin', '.npm-global', '.volta\\bin', '.gemini\\bin', 'AppData\\Roaming\\npm', 'AppData\\Local\\pnpm']
+    : ['.local/bin', '.bun/bin', '.npm-global/bin', '.volta/bin', '.gemini/bin', '.antigravity/bin', '.cargo/bin', 'bin'];
+  const extra = rel.map(d => path.join(home, d));
   return [...new Set([...(env.PATH ?? env.Path ?? '').split(path.delimiter).filter(Boolean), ...extra])];
 }
-function findCli(name, dirs = cliDirs()) {
-  for (const dir of dirs) for (const ext of ['.exe', '.cmd']) {
+function findCli(name, dirs = cliDirs(), platform = process.platform) {
+  const exts = platform === 'win32' ? ['.exe', '.cmd'] : [''];
+  for (const dir of dirs) for (const ext of exts) {
     const file = path.join(dir, name + ext);
-    try { if (fs.statSync(file).isFile()) return file; } catch { /* continua */ }
+    try {
+      if (!fs.statSync(file).isFile()) continue;
+      if (platform !== 'win32') fs.accessSync(file, fs.constants.X_OK);
+      return file;
+    } catch { /* continua */ }
   }
   return null;
 }

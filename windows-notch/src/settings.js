@@ -84,12 +84,10 @@ function renderAjustes() {
   segmented($('surfaceStyle'), 'Estilo', [['solid', 'Sólido'], ['glass', 'Vidro'], ['liquid', 'Liquid Glass']], surfaceStyle, v => update({ surfaceStyle: v }));
   segmented($('resetFormat'), 'Formato do reset', [['24h', '24 h'], ['12h', '12 h'], ['relative', 'Relativo']], p.resetFormat, v => update({ resetFormat: v }));
   $('coloredBars').checked = p.coloredBars;
-  $('showAntigravityClaude').checked = p.showAntigravityClaude;
   $('autoStart').checked = p.autoStart;
   if ($('appVersion') && state.version) $('appVersion').textContent = `v${state.version}`;
 }
 $('coloredBars').addEventListener('change', e => update({ coloredBars: e.target.checked }));
-$('showAntigravityClaude').addEventListener('change', e => update({ showAntigravityClaude: e.target.checked }));
 $('autoStart').addEventListener('change', e => update({ autoStart: e.target.checked }));
 
 // ---- Contas: lista ----
@@ -210,6 +208,20 @@ async function openEditor(a) {
   login.append(loginTop, loginCode);
 
   const initials = field('Iniciais', f.initials, { max: 3 });
+  const quota = el('label', 'line toggle-line');
+  const quotaText = el('div', 'line-text');
+  const quotaTitle = el('strong', null, 'Mostrar cotas do Claude');
+  quotaTitle.id = 'claude-quota-title';
+  const quotaDesc = el('small', null, 'Inclui GPT quando a cota é compartilhada');
+  quotaDesc.id = 'claude-quota-description';
+  quotaText.append(quotaTitle, quotaDesc);
+  const quotaBox = el('input', 'switch');
+  quotaBox.type = 'checkbox';
+  quotaBox.checked = a.showAntigravityClaude !== false;
+  quotaBox.setAttribute('aria-labelledby', quotaTitle.id);
+  quotaBox.setAttribute('aria-describedby', quotaDesc.id);
+  quota.append(quotaText, quotaBox);
+
   const hex = field('Cor (hexadecimal)', f.color, { max: 7 });
   const palette = el('div', 'palette'); palette.setAttribute('role', 'group'); palette.setAttribute('aria-label', 'Cores sugeridas');
   const swatches = state.defaults.palette.map(c => {
@@ -229,6 +241,7 @@ async function openEditor(a) {
   const error = el('p', 'error'); error.hidden = true; error.setAttribute('role', 'alert');
 
   const draw = () => {
+    quota.hidden = f.provider !== 'antigravity';
     segmented(provider, 'Serviço', SERVICES, f.provider, v => {
       if (state.defaults.dirs[f.provider] === dir.input.value) dir.input.value = state.defaults.dirs[v];
       f.provider = v; draw(); sync();
@@ -276,6 +289,7 @@ async function openEditor(a) {
     const r = await window.settings.accounts({
       type: 'put', account: {
         ...f, name: name.input.value, profilePath: dir.input.value, initials: initials.input.value,
+        ...(f.provider === 'antigravity' && { showAntigravityClaude: quotaBox.checked }),
         color: hex.input.value.trim(), autoResetMessage: autoBox.checked, resetPrompt: prompt.input.value,
       },
     });
@@ -297,7 +311,7 @@ async function openEditor(a) {
   form.append(editorHead, preview, el('div', 'group stack'), h('Cor do indicador'), el('div', 'group stack'), h('Automação após o reset'), el('div', 'group stack'), error, actions);
   const [g1, g2, g3] = form.querySelectorAll('.group');
   const svcLine = el('div', 'line'); svcLine.append(el('strong', null, 'Serviço'), provider);
-  g1.append(svcLine, name.label, dir.label, login, initials.label);
+  g1.append(svcLine, name.label, dir.label, login, initials.label, quota);
   g2.append(palette, hex.label);
   g3.append(auto, prompt.label);
   draw(); sync();

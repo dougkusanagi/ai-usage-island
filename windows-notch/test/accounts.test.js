@@ -45,6 +45,20 @@ test('lista guardada descarta entradas inválidas e ids repetidos', () => {
   expect(A.cleanList('x')).toEqual([]);
 });
 
+test('migra a exibição do Claude para cada conta do Antigravity', () => {
+  const antigo = { ...base, id: 'antigo', provider: 'antigravity' };
+  const personalizado = { ...antigo, id: 'personalizado', profilePath: 'C:\\atual', showAntigravityClaude: true };
+  const [migrado, mantido, claude] = A.cleanList([antigo, personalizado, base], false);
+  expect(migrado.showAntigravityClaude).toBe(false);
+  expect(mantido.showAntigravityClaude).toBe(true);
+  expect(claude).not.toHaveProperty('showAntigravityClaude');
+
+  const [editado, outro, novo] = A.put(A.put([migrado, mantido], { ...migrado, name: 'Renomeada' }), {
+    ...antigo, id: 'novo', profilePath: 'C:\\novo',
+  });
+  expect([editado, outro, novo].map(a => a.showAntigravityClaude)).toEqual([false, true, true]);
+});
+
 test('lista inicial vem dos perfis detectados', () => {
   const l = A.fromProfiles([{ provider: 'claude', dir: 'C:\\Users\\x\\.claude-trabalho', name: 'Trabalho', initials: 'TR' }], 'C:\\Users\\x');
   expect(l[0]).toMatchObject({ profilePath: '~\\.claude-trabalho', initials: 'TR', provider: 'claude' });

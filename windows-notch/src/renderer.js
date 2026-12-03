@@ -1,6 +1,16 @@
 const $ = (s, el = document) => el.querySelector(s);
 const api = window.notch;
 const notchEl = $('#notch');
+const liquidCanvas = $('#liquidCanvas');
+const liquid = window.LiquidGlass && liquidCanvas
+  ? window.LiquidGlass.createNotchRenderer({
+    canvas: liquidCanvas,
+    notchEl,
+    onFallback: () => {
+      if (document.body.dataset.style === 'liquid') document.body.dataset.style = 'glass';
+    },
+  })
+  : null;
 const PROVIDERS = {
   claude: { name: 'Claude', icon: '#i-claude', cls: 'logo claude' },
   codex: { name: 'Codex', icon: '#i-openai', cls: 'logo' },
@@ -134,11 +144,13 @@ function windowRow(w) {
   const reset = el('span', 'reset', resetText(w));
   row.title = resetTitle(w, pace);
   // Rótulos de tempo encurtados; os demais (ex.: modelos do Antigravity) usam o nome informado.
-  const lbl = el('span', 'lbl', { '5 horas': '5h', Semanal: 'Semana' }[w.label] ?? w.label);
+  const lbl = el('span', 'lbl', { '5 horas': '5h', Semanal: 'Semana', Mensal: 'Mês', 'Gasto mensal': 'Gasto', 'Crédito mensal': 'Crédito' }[w.label] ?? w.label);
   lbl.title = w.label;
   row.append(lbl, bar, el('span', 'pct', `${r}%`), reset);
   return row;
 }
+
+const redeemFeedback = new Map();
 
 function renderPanel(byProv) {
   const body = $('#body');
@@ -149,13 +161,16 @@ function renderPanel(byProv) {
     const multi = list.length > 1;
     const sec = el('section', 'prov');
     const head = el('header');
+    const iconBox = el('span', 'prov-icon');
     const logo = document.createElementNS(SVG, 'svg');
     logo.setAttribute('class', info.cls);
     const use = document.createElementNS(SVG, 'use');
     use.setAttribute('href', info.icon);
     logo.append(use);
-    head.append(logo, el('h2', null, info.name));
-    if (!multi && list[0].plan) head.append(el('span', 'plan', list[0].plan));
+    iconBox.append(logo);
+    head.append(iconBox, el('h2', null, info.name));
+    if (multi) head.append(el('span', 'prov-count', `${list.length} contas`));
+    else if (list[0].plan) head.append(el('span', 'plan', list[0].plan));
     sec.append(head);
     for (const a of list) {
       const acc = el('div', 'account');
@@ -170,15 +185,35 @@ function renderPanel(byProv) {
       if (a.ok && a.stale) acc.append(el('p', 'error stale', `Dados desatualizados: ${a.error}`));
       if (a.resetMsg?.sending) acc.append(el('p', 'error', 'Enviando a mensagem após o reset…'));
       else if (a.resetMsg?.ok === false) acc.append(el('p', 'error stale', `Mensagem após o reset não enviada: ${a.resetMsg.error}`));
+      if (a.ok && a.zeroSpendCap) acc.append(el('p', 'error stale', 'Uso extra ativado com limite mensal zerado.'));
       const expiring = expiringResetCredits(a);
+      const fb = redeemFeedback.get(a.id);
+      if (fb) acc.append(el('p', fb.ok ? 'error' : 'error stale', fb.message));
       if (expiring.length) {
         const next = expiring[0];
         const msg = expiring.length === 1
           ? `Redefinição expira em ${relTime(next.expiresAt)} (${formatExpiry(next.expiresAt)})`
           : `${expiring.length} redefinições perto de expirar · próxima em ${relTime(next.expiresAt)}`;
-        const warn = el('p', 'reset-credit-warn', msg);
+        const bar = el('div', 'reset-credit-bar');
+        const warn = el('span', 'reset-credit-warn', msg);
         warn.title = expiring.map(c => `${c.title}: expira em ${formatExpiry(c.expiresAt)}`).join('\n');
-        acc.append(warn);
+        bar.append(warn);
+        if (a.provider === 'claude' && next.id && typeof api.redeemResetCredit === 'function') {
+          const btn = el('button', 'redeem-btn', 'Resgatar');
+          btn.type = 'button';
+          btn.title = `Usar "${next.title}" agora`;
+          btn.addEventListener('click', async e => {
+            e.stopPropagation();
+            btn.disabled = true;
+            btn.textContent = 'Resgatando…';
+            const res = await api.redeemResetCredit(a.id, next.id);
+            redeemFeedback.set(a.id, { ok: Boolean(res?.ok), message: res?.message || 'Não foi possível resgatar.' });
+            render();
+            setTimeout(() => { redeemFeedback.delete(a.id); render(); }, 10000);
+          });
+          bar.append(btn);
+        }
+        acc.append(bar);
       }
       // Antigravity: as cotas vêm por grupo de modelos, com um título antes de cada grupo.
       if (a.ok) a.windows.forEach((w, i) => {
@@ -225,6 +260,7 @@ function fit() {
   notchEl.style.width = `${w}px`;
   notchEl.style.height = `${h}px`;
   if (api.platform === 'linux') reportSize(w, h);
+  liquid?.notifyResize();
 }
 
 // Linux: a janela acompanha o tamanho do notch. Cresce na hora (a animação precisa de espaço)
@@ -237,6 +273,17 @@ function reportSize(w, h) {
   if (gw !== sent.w || gh !== sent.h) send(gw, gh);
   if (gw !== w || gh !== h) shrinkTimer = setTimeout(() => send(w, h), 520);
 }
+function applySurfaceStyle(style) {
+  const next = style === 'glass' || style === 'liquid' ? style : 'solid';
+  if (next === 'liquid') {
+    const ok = liquid ? liquid.setActive(true) : false;
+    document.body.dataset.style = ok ? 'liquid' : 'glass';
+    if (ok) liquid.renderNow();
+  } else {
+    liquid?.setActive(false);
+    document.body.dataset.style = next;
+  }
+}
 function applyPrefs(p) {
   view = { resetFormat: p.resetFormat || '24h', coloredBars: p.coloredBars !== false };
   setThemeUI(p.theme);
@@ -244,6 +291,8 @@ function applyPrefs(p) {
   edge = p.edge || 'top';
   document.body.dataset.edge = edge;
   document.body.dataset.locked = String(!!p.locked);
+  liquid?.setEdge(edge);
+  applySurfaceStyle(p.surfaceStyle);
   fit();
 }
 
@@ -254,12 +303,14 @@ function open() {
   api.interactive(true);
   if (!notchEl.classList.contains('open')) api.opened(); // o painel só consulta se o dado está velho
   notchEl.classList.add('open');
+  liquid?.setOpen(true);
   fit();
 }
 function close() {
   closeTimer = setTimeout(() => {
     if (pinned) return;
     notchEl.classList.remove('open');
+    liquid?.setOpen(false);
     fit();
     api.interactive(false);
   }, 220);

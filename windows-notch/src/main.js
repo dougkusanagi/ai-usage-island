@@ -1,7 +1,7 @@
 const { app, BrowserWindow, ipcMain, screen, Menu, Tray, nativeImage, nativeTheme, powerMonitor, dialog } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
-const { fetchAll, demo, discoverProfiles } = require('./usage');
+const { fetchAll, demo, discoverProfiles, redeemClaudeResetCredit } = require('./usage');
 const { buildLayout, titleFor, writeLayout } = require('./linux-layout');
 const linuxDesktop = require('./linux-desktop');
 const accountsLib = require('./accounts');
@@ -9,6 +9,7 @@ const { shouldSendResetMessage, sendResetMessage } = require('./reset-message');
 const { POLICY, ACCOUNT_GAP_MS, newState, dueAt, canFetch, afterFetch, isStale } = require('./schedule');
 const { isSide, displayKey, offsetKey, selectedDisplays, edgeFor, offsetFor } = require('./displays');
 const { cliNameFor, cliInstalled, installCli } = require('./cli-install');
+const { SURFACE_STYLES, DEFAULT_SURFACE_STYLE, normalizeSurfaceStyle } = require('./surface');
 
 const LINUX = process.platform === 'linux';
 // Wayland nativo no Linux; a extensão ai-notch-helper posiciona a janela e a tira do dock.
@@ -45,7 +46,7 @@ let tray, timer, settingsWin, last = null;
 const prefsFile = () => path.join(app.getPath('userData'), 'prefs.json');
 // displays: null = só o principal; [] = oculto. edges: posição por monitor (padrão: edge).
 // accounts: null = ainda não criadas (são geradas a partir dos perfis detectados na primeira execução).
-const DEFAULTS = { theme: 'system', displays: null, edge: 'top', edges: {}, locked: false, offsets: {},
+const DEFAULTS = { theme: 'system', surfaceStyle: DEFAULT_SURFACE_STYLE, displays: null, edge: 'top', edges: {}, locked: false, offsets: {},
   accounts: null, resetFormat: '24h', coloredBars: true, resetAttempts: {} };
 const RESET_FORMATS = ['24h', '12h', 'relative'];
 let prefsCache = null;
@@ -55,6 +56,7 @@ function loadPrefs() {
   catch { prefsCache = { ...DEFAULTS }; }
   if (!EDGES.includes(prefsCache.edge)) prefsCache.edge = 'top';
   if (!RESET_FORMATS.includes(prefsCache.resetFormat)) prefsCache.resetFormat = '24h';
+  prefsCache.surfaceStyle = normalizeSurfaceStyle(prefsCache.surfaceStyle);
   if (prefsCache.accounts !== null) prefsCache.accounts = accountsLib.cleanList(prefsCache.accounts);
   return prefsCache;
 }
@@ -285,7 +287,8 @@ function settingsState() {
   const p = loadPrefs();
   return {
     ...monitorsState(),
-    prefs: { theme: p.theme, resetFormat: p.resetFormat, coloredBars: p.coloredBars, autoStart: startsWithSystem() },
+    version: app.getVersion(),
+    prefs: { theme: p.theme, surfaceStyle: p.surfaceStyle, resetFormat: p.resetFormat, coloredBars: p.coloredBars, autoStart: startsWithSystem() },
     accounts: p.accounts ?? [],
     defaults: { prompt: accountsLib.DEFAULT_RESET_PROMPT, dirs: accountsLib.DEFAULT_DIR, palette: accountsLib.PALETTE },
   };
@@ -306,6 +309,7 @@ function applySetting(s) {
   const prefs = loadPrefs();
   if (typeof s.locked === 'boolean') return setPref({ locked: s.locked });
   if (s.theme) return applyTheme(s.theme);
+  if (SURFACE_STYLES.includes(s.surfaceStyle)) return setPref({ surfaceStyle: s.surfaceStyle });
   if (RESET_FORMATS.includes(s.resetFormat)) return setPref({ resetFormat: s.resetFormat });
   if (typeof s.coloredBars === 'boolean') return setPref({ coloredBars: s.coloredBars });
   if (typeof s.autoStart === 'boolean') { setStartsWithSystem(s.autoStart); updateTrayMenu(); return; }
@@ -329,8 +333,8 @@ function applySetting(s) {
 function openSettings(tab = 'ajustes') {
   if (settingsWin && !settingsWin.isDestroyed()) { settingsWin.show(); settingsWin.focus(); settingsWin.webContents.send('tab', tab); return; }
   settingsWin = new BrowserWindow({
-    width: 700, height: 680, minWidth: 480, minHeight: 420, title: 'AI Quota Notch · Configurações', skipTaskbar: false,
-    autoHideMenuBar: true, backgroundColor: nativeTheme.shouldUseDarkColors ? '#1c1c1e' : '#f5f5f7',
+    width: 720, height: 700, minWidth: 500, minHeight: 460, title: 'AI Quota Notch · Configurações', skipTaskbar: false,
+    autoHideMenuBar: true, backgroundColor: nativeTheme.shouldUseDarkColors ? '#09090b' : '#f5f5f7',
     webPreferences: { preload: path.join(__dirname, 'settings-preload.js'), contextIsolation: true, sandbox: true },
   });
   settingsWin.setMenu(null);
@@ -413,6 +417,18 @@ async function start() {
   // Ao abrir o painel, atualiza só os serviços com dado mais velho que STALE_MS.
   ipcMain.on('opened', () => refresh({ only: Object.keys(POLICY).filter(p => isStale(sched[p], Date.now())) }));
   ipcMain.handle('prefs', e => viewPrefs(winOf(e)?.displayId));
+  ipcMain.handle('redeem-reset-credit', async (_e, { accountId, grantId } = {}) => {
+    const acc = (loadPrefs().accounts ?? []).find(a => a.id === accountId && a.provider === 'claude');
+    if (!acc) return { ok: false, message: 'Conta Claude não encontrada.' };
+    try {
+      const dir = accountsLib.expandPath(acc.profilePath);
+      const result = await redeemClaudeResetCredit(dir, grantId);
+      if (result.ok) setTimeout(() => refresh({ only: ['claude'], manual: true, always: true }), 1500);
+      return result;
+    } catch (err) {
+      return { ok: false, message: err.message || 'Não foi possível resgatar a redefinição.' };
+    }
+  });
   ipcMain.on('theme', (_e, theme) => applyTheme(theme));
   // Enquanto o menu nativo está aberto, o notch fica expandido mesmo com o mouse fora dele.
   ipcMain.on('menu', e => {

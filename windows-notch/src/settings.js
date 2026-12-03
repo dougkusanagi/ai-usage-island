@@ -1,8 +1,33 @@
 const $ = id => document.getElementById(id);
+const SVG = 'http://www.w3.org/2000/svg';
 const EDGES = [['top', 'Topo'], ['bottom', 'Base'], ['left', 'Esquerda'], ['right', 'Direita']];
 const SERVICES = [['claude', 'Claude'], ['codex', 'Codex'], ['antigravity', 'Antigravity']];
-const NAMES = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' };
+const PROVIDERS = {
+  claude: { name: 'Claude', icon: '#i-claude', cls: 'prov-logo claude' },
+  codex: { name: 'Codex', icon: '#i-openai', cls: 'prov-logo' },
+  antigravity: { name: 'Antigravity', icon: '#i-antigravity', cls: 'prov-logo' },
+};
 let state = null, editing = false;
+const liquidBg = window.LiquidGlass && $('liquidBg')
+  ? window.LiquidGlass.createSettingsRenderer({
+    canvas: $('liquidBg'),
+    onFallback: () => {
+      if (document.body.dataset.style === 'liquid') document.body.dataset.style = 'glass';
+    },
+  })
+  : null;
+
+function applySurfaceStyle(style) {
+  const next = style === 'glass' || style === 'liquid' ? style : 'solid';
+  if (next === 'liquid') {
+    const ok = liquidBg ? liquidBg.setActive(true) : false;
+    document.body.dataset.style = ok ? 'liquid' : 'glass';
+    if (ok) liquidBg.renderNow();
+  } else {
+    if (liquidBg) liquidBg.setActive(false);
+    document.body.dataset.style = next;
+  }
+}
 
 function el(tag, cls, text) {
   const e = document.createElement(tag);
@@ -10,10 +35,21 @@ function el(tag, cls, text) {
   if (text != null) e.textContent = text;
   return e;
 }
-function button(text, onClick, cls, label) {
-  const b = el('button', cls, text);
+function svgIcon(id, cls = 'ic') {
+  const svg = document.createElementNS(SVG, 'svg');
+  svg.setAttribute('class', cls);
+  svg.setAttribute('aria-hidden', 'true');
+  const use = document.createElementNS(SVG, 'use');
+  use.setAttribute('href', id);
+  svg.append(use);
+  return svg;
+}
+function button(text, onClick, cls, label, iconId) {
+  const b = el('button', cls);
   b.type = 'button';
-  if (label) b.setAttribute('aria-label', label);
+  if (iconId) b.append(svgIcon(iconId));
+  if (text) b.append(document.createTextNode(text));
+  if (label) { b.setAttribute('aria-label', label); b.title = label; }
   b.addEventListener('click', onClick);
   return b;
 }
@@ -42,10 +78,14 @@ function segmented(host, label, options, value, onPick) {
 }
 function renderAjustes() {
   const p = state.prefs;
+  const surfaceStyle = p.surfaceStyle || 'solid';
+  applySurfaceStyle(surfaceStyle);
   segmented($('theme'), 'Tema', [['light', 'Claro'], ['dark', 'Escuro'], ['system', 'Sistema']], p.theme, v => update({ theme: v }));
+  segmented($('surfaceStyle'), 'Estilo', [['solid', 'Sólido'], ['glass', 'Vidro'], ['liquid', 'Liquid Glass']], surfaceStyle, v => update({ surfaceStyle: v }));
   segmented($('resetFormat'), 'Formato do reset', [['24h', '24 h'], ['12h', '12 h'], ['relative', 'Relativo']], p.resetFormat, v => update({ resetFormat: v }));
   $('coloredBars').checked = p.coloredBars;
   $('autoStart').checked = p.autoStart;
+  if ($('appVersion') && state.version) $('appVersion').textContent = `v${state.version}`;
 }
 $('coloredBars').addEventListener('change', e => update({ coloredBars: e.target.checked }));
 $('autoStart').addEventListener('change', e => update({ autoStart: e.target.checked }));
@@ -59,23 +99,49 @@ function badge(a) {
 }
 function renderList() {
   const list = $('list');
+  const countEl = $('tab-accounts-count');
+  if (countEl) {
+    countEl.textContent = String(state.accounts.length);
+    countEl.hidden = state.accounts.length === 0;
+  }
+  const head = el('div', 'list-head');
+  head.append(
+    el('p', 'hint', 'As contas usam o login dos CLIs já autenticados no computador. Nenhuma credencial é copiada.'),
+    button('Adicionar conta', () => openEditor({}), 'primary', null, '#i-plus'),
+  );
   const rows = state.accounts.map((a, i) => {
+    const prov = PROVIDERS[a.provider] ?? PROVIDERS.claude;
     const row = el('div', a.visible ? 'acct' : 'acct dim');
     const names = el('div', 'names');
-    names.append(el('strong', null, `${a.name}`), el('small', null, `${NAMES[a.provider]} · ${a.profilePath}${a.visible ? '' : ' · oculta'}${a.autoResetMessage ? ' · mensagem após reset' : ''}`));
+    const nameRow = el('div', 'name-row');
+    nameRow.append(svgIcon(prov.icon, prov.cls), el('strong', null, a.name));
+    const meta = el('div', 'meta-row');
+    const pathChip = el('span', 'path-chip', a.profilePath);
+    pathChip.title = `${prov.name} · ${a.profilePath}`;
+    meta.append(el('span', 'tag', prov.name), pathChip);
+    if (!a.visible) meta.append(el('span', 'tag', 'Oculta'));
+    if (a.autoResetMessage) meta.append(el('span', 'tag auto', 'Auto-reset'));
+    names.append(nameRow, meta);
+
     const actions = el('div', 'acts');
-    const up = button('↑', () => account({ type: 'move', id: a.id, offset: -1 }), 'icon', `Mover ${a.name} para cima`);
-    const down = button('↓', () => account({ type: 'move', id: a.id, offset: 1 }), 'icon', `Mover ${a.name} para baixo`);
+    const up = button('', () => account({ type: 'move', id: a.id, offset: -1 }), 'icon-btn', `Mover ${a.name} para cima`, '#i-up');
+    const down = button('', () => account({ type: 'move', id: a.id, offset: 1 }), 'icon-btn', `Mover ${a.name} para baixo`, '#i-down');
     up.disabled = i === 0; down.disabled = i === state.accounts.length - 1;
-    const eye = button(a.visible ? 'Ocultar' : 'Mostrar', () => account({ type: 'visible', id: a.id, visible: !a.visible }), null,
-      a.visible ? `Ocultar ${a.name} do notch` : `Mostrar ${a.name} no notch`);
-    actions.append(up, down, eye, button('Editar', () => openEditor(a), null, `Editar ${a.name}`));
+    const eye = button('', () => account({ type: 'visible', id: a.id, visible: !a.visible }), 'icon-btn',
+      a.visible ? `Ocultar ${a.name} do notch` : `Mostrar ${a.name} no notch`, a.visible ? '#i-eye' : '#i-eye-off');
+    const edit = button('', () => openEditor(a), 'icon-btn', `Editar ${a.name}`, '#i-edit');
+    actions.append(up, down, eye, edit);
     row.append(badge(a), names, actions);
     return row;
   });
-  if (!rows.length) rows.push(el('p', 'hint', 'Nenhuma conta cadastrada. Adicione uma conta do Claude ou do Codex para ver os limites no notch.'));
-  list.replaceChildren(el('div', 'group accts', null), button('Adicionar conta', () => openEditor({}), 'primary add'));
-  list.firstChild.append(...rows);
+  if (!rows.length) {
+    const empty = el('div', 'line');
+    empty.append(el('p', 'hint', 'Nenhuma conta cadastrada. Adicione uma conta do Claude, Codex ou Antigravity para acompanhar os limites no notch.'));
+    rows.push(empty);
+  }
+  const group = el('div', 'group accts');
+  group.append(...rows);
+  list.replaceChildren(head, group);
 }
 
 // ---- Contas: editor ----
@@ -90,7 +156,8 @@ async function openEditor(a) {
   };
   let manualInitials = Boolean(a.id);
   form.replaceChildren();
-  const heading = el('h2', 'sec', a.id ? 'Editar conta' : 'Nova conta');
+  const editorHead = el('div', 'editor-head');
+  editorHead.append(button('Voltar', () => closeEditor(), 'ghost small', 'Voltar para a lista de contas', '#i-back'), el('h2', null, a.id ? 'Editar conta' : 'Nova conta'));
 
   const field = (title, value, opts = {}) => {
     const label = el('label', 'field');
@@ -105,16 +172,16 @@ async function openEditor(a) {
   const pBadge = el('span', 'badge'), pNames = el('div', 'names'), pName = el('strong'), pSub = el('small');
   pNames.append(pName, pSub); preview.append(pBadge, pNames);
 
-  const provider = el('div', 'seg wide'); provider.setAttribute('role', 'radiogroup'); provider.setAttribute('aria-label', 'Serviço');
+  const provider = el('div', 'seg'); provider.setAttribute('role', 'radiogroup'); provider.setAttribute('aria-label', 'Serviço');
   const name = field('Nome', f.name, { max: 80 });
   const dir = field('Diretório do perfil', f.profilePath);
-  const pick = button('Escolher…', async () => { const p = await window.settings.pick(); if (p) { dir.input.value = p; sync(); } });
+  const pick = button('Escolher…', async () => { const p = await window.settings.pick(); if (p) { dir.input.value = p; sync(); } }, 'small');
   dir.label.append(pick);
   dir.label.classList.add('with-btn');
 
   const login = el('div', 'login');
   const loginHint = el('small'), loginCode = el('code'), copy = button('Copiar', async () => {
-    try { await navigator.clipboard.writeText(loginCode.textContent); loginHint.textContent = 'Copiado.'; }
+    try { await navigator.clipboard.writeText(loginCode.textContent); loginHint.textContent = 'Comando copiado para a área de transferência.'; }
     catch { loginHint.textContent = 'Não foi possível copiar. Selecione o comando e use Ctrl+C.'; }
   }, 'small');
   let installingCli = false;
@@ -123,7 +190,7 @@ async function openEditor(a) {
     installingCli = true;
     installBtn.disabled = true;
     installBtn.textContent = 'Instalando…';
-    loginHint.textContent = `Instalando o CLI do ${NAMES[f.provider]}…`;
+    loginHint.textContent = `Instalando o CLI do ${PROVIDERS[f.provider].name}…`;
     const res = await window.settings.accounts({ type: 'install-cli', provider: f.provider });
     installingCli = false;
     installBtn.disabled = false;
@@ -150,10 +217,10 @@ async function openEditor(a) {
     return [b, c];
   });
 
-  const auto = el('label', 'line');
-  const autoBox = el('input'); autoBox.type = 'checkbox'; autoBox.checked = f.autoResetMessage;
+  const auto = el('label', 'line toggle-line');
+  const autoBox = el('input', 'switch'); autoBox.type = 'checkbox'; autoBox.checked = f.autoResetMessage;
   const autoDesc = el('small', null, '');
-  const autoText = el('span', null, 'Mensagem após o reset de 5 h'); autoText.append(autoDesc);
+  const autoText = el('div', 'line-text'); autoText.append(el('strong', null, 'Mensagem após o reset de 5 h'), autoDesc);
   auto.append(autoText, autoBox);
   const prompt = field('Prompt', f.resetPrompt, { max: 2000 });
 
@@ -172,7 +239,7 @@ async function openEditor(a) {
     pBadge.style.background = color;
     pBadge.style.color = textOn(color);
     pName.textContent = name.input.value.trim() || 'Nome da conta';
-    pSub.textContent = NAMES[f.provider];
+    pSub.textContent = `${PROVIDERS[f.provider].name} · prévia no notch`;
     for (const [b, c] of swatches) b.setAttribute('aria-pressed', String(c.toLowerCase() === hex.input.value.trim().toLowerCase()));
     const token = ++syncToken;
     const cmd = await window.settings.accounts({ type: 'login', provider: f.provider, dir: dir.input.value });
@@ -191,7 +258,7 @@ async function openEditor(a) {
     const agyNote = f.provider === 'antigravity' && cmd.login && !cmd.login.includes('agy')
       ? ' Para o envio automático, rode também "agy" no terminal para autenticar o CLI.'
       : '';
-    autoDesc.textContent = `Quando a janela de 5 h ficar livre, envia uma mensagem curta pelo CLI desta conta. Isso inicia a próxima janela e usa um pouco do limite. Uma tentativa a cada 5 minutos, no máximo. O app precisa estar aberto e o CLI da conta, instalado e com login.${agyNote}`;
+    autoDesc.textContent = `Quando a janela de 5 h ficar livre, envia uma mensagem curta pelo CLI desta conta para iniciar a próxima janela. Uma tentativa a cada 5 minutos, no máximo.${agyNote}`;
   }
 
   name.input.addEventListener('input', () => {
@@ -220,14 +287,14 @@ async function openEditor(a) {
     }, 'danger-outline');
     actions.append(remove);
   }
-  actions.append(el('span', 'grow'), button('Cancelar', () => closeEditor()), button(a.id ? 'Salvar' : 'Adicionar', submit, 'primary'));
+  actions.append(el('span', 'grow'), button('Cancelar', () => closeEditor()), button(a.id ? 'Salvar alterações' : 'Adicionar conta', submit, 'primary'));
   for (const i of [name.input, dir.input, initials.input, hex.input, prompt.input]) i.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); submit(); } });
   form.addEventListener('submit', e => e.preventDefault());
 
   const h = (t) => el('h3', 'sub', t);
-  form.append(heading, preview, el('div', 'group stack', null), h('Cor'), el('div', 'group stack', null), h('Mensagem após o reset'), el('div', 'group stack', null), error, actions);
+  form.append(editorHead, preview, el('div', 'group stack'), h('Cor do indicador'), el('div', 'group stack'), h('Automação após o reset'), el('div', 'group stack'), error, actions);
   const [g1, g2, g3] = form.querySelectorAll('.group');
-  const svcLine = el('div', 'line'); svcLine.append(el('span', null, 'Serviço'), provider);
+  const svcLine = el('div', 'line'); svcLine.append(el('strong', null, 'Serviço'), provider);
   g1.append(svcLine, name.label, dir.label, login, initials.label);
   g2.append(palette, hex.label);
   g3.append(auto, prompt.label);
@@ -249,34 +316,47 @@ function closeEditor(next) {
 // ---- Monitores e posição ----
 function card(m) {
   const c = el('section', m.show ? 'card' : 'card off');
-  const h = el('h2', null, `Monitor ${m.index}${m.primary ? ' (principal)' : ''} `);
-  h.append(el('small', null, `${m.width}×${m.height}`));
+  const head = el('div', 'card-head');
+  const title = el('div', 'card-title');
+  const h = el('h2', null, `Monitor ${m.index}`);
+  if (m.primary) h.append(el('span', 'tag', 'Principal'));
+  title.append(h, el('small', null, `${m.width} × ${m.height}`));
 
-  const show = el('label', 'show');
-  const cb = el('input');
+  const cb = el('input', 'switch');
   cb.type = 'checkbox'; cb.checked = m.show;
+  cb.setAttribute('aria-label', `Mostrar o notch no Monitor ${m.index}`);
   cb.addEventListener('change', () => update({ id: m.id, show: cb.checked }));
-  show.append(cb, document.createTextNode('Mostrar o notch aqui'));
+  head.append(title, cb);
 
-  const prev = el('div', m.show ? 'preview-mon' : 'preview-mon off');
-  prev.append(el('i', m.edge));
+  const stage = el('div', 'monitor-stage');
+  const frame = el('div', m.show ? 'monitor-frame' : 'monitor-frame off');
+  const ratio = Math.max(0.56, Math.min(2.35, (m.width || 16) / (m.height || 9)));
+  frame.style.aspectRatio = String(ratio);
+  const screen = el('div', 'preview-mon');
+  const wallpaper = el('span', 'mon-wall');
+  const dock = el('span', 'mon-dock');
+  const notch = el('i', m.edge);
+  notch.append(el('span'), el('span'));
+  screen.append(wallpaper, dock, notch);
+  const stand = el('div', 'monitor-stand');
+  stand.append(el('span', 'stand-neck'), el('span', 'stand-base'));
+  frame.append(screen);
+  stage.append(frame, stand);
 
   const edges = el('div', 'edges');
   edges.setAttribute('role', 'group');
   edges.setAttribute('aria-label', `Borda do monitor ${m.index}`);
   for (const [value, label] of EDGES) {
-    const b = el('button', null, label);
+    const b = button(label, () => update({ id: m.id, edge: value }));
     b.setAttribute('aria-pressed', String(m.edge === value));
     b.disabled = !m.show;
-    b.addEventListener('click', () => update({ id: m.id, edge: value }));
     edges.append(b);
   }
 
-  const center = el('button', 'center', 'Centralizar neste monitor');
+  const center = button('Centralizar', () => update({ id: m.id, center: true }), 'center ghost', `Centralizar notch no Monitor ${m.index}`, '#i-center');
   center.disabled = !m.show;
-  center.addEventListener('click', () => update({ id: m.id, center: true }));
 
-  c.append(h, show, prev, edges, center);
+  c.append(head, stage, edges, center);
   return c;
 }
 

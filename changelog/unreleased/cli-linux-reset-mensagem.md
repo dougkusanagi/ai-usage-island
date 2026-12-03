@@ -1,0 +1,1 @@
+Corrigido: no Linux, a mensagem após o reset encontra os CLIs (claude, codex, agy), passa `--print=-` corretamente para o `agy` e preserva o login do chaveiro do sistema em perfis do app desktop do Antigravity.

@@ -1,5 +1,5 @@
 const { test, expect } = require('bun:test');
-const { normalizeClaude, normalizeOpenAI, normalizeAntigravity, extractAntigravityToken, extractAntigravityRefreshToken, oauthClientCandidates, resetMs, keepStale, backoffMs } = require('../src/usage');
+const { normalizeClaude, normalizeOpenAI, normalizeResetCredits, normalizeAntigravity, extractAntigravityToken, extractAntigravityRefreshToken, oauthClientCandidates, redeemClaudeResetCredit, resetMs, keepStale, backoffMs } = require('../src/usage');
 
 test('Claude: 5h e semanal com restante calculado', () => {
   const r = normalizeClaude({ five_hour: { utilization: 38, resets_at: '2026-10-24T18:00:00Z' }, seven_day: { utilization: 19 } });
@@ -19,6 +19,21 @@ test('Codex: janelas primária e secundária, reset em segundos', () => {
   expect(r.plan).toBe('plus');
   expect(r.windows.map(w => [w.label, w.remaining])).toEqual([['5 horas', 12], ['Semanal', 0]]);
   expect(r.windows[0].reset).toBe(1793000000 * 1000);
+  expect(r.resetCredits).toEqual([]);
+});
+
+test('Codex: normaliza créditos de redefinição disponíveis ordenados por expiração', () => {
+  const now = Date.parse('2026-12-01T12:00:00Z');
+  const credits = normalizeResetCredits({
+    credits: [
+      { id: 'late', status: 'available', is_supported_by_plan: true, title: 'Full reset', expires_at: '2026-12-26T06:30:31Z' },
+      { id: 'soon', status: 'available', is_supported_by_plan: true, title: 'Full reset', expires_at: '2026-12-03T12:00:00Z' },
+      { id: 'used', status: 'redeemed', is_supported_by_plan: true, title: 'Full reset', expires_at: '2026-12-02T12:00:00Z' },
+      { id: 'past', status: 'available', is_supported_by_plan: true, title: 'Full reset', expires_at: '2026-11-30T12:00:00Z' },
+    ],
+  }, now);
+  expect(credits.map(c => c.id)).toEqual(['soon', 'late']);
+  expect(credits[0].expiresAt).toBe(Date.parse('2026-12-03T12:00:00Z'));
 });
 
 test('resetMs aceita ms, segundos e texto inválido', () => {
@@ -166,4 +181,97 @@ test('Antigravity: separa clientes OAuth das strings coladas do binário', () =>
   const pairs = oauthClientCandidates(`xx${id}yy${secret}continua_sem_separador`);
   expect(pairs).toEqual([{ id, secret }]);
   expect(oauthClientCandidates('nada')).toEqual([]);
+});
+
+test('Antigravity: normaliza saída JSON do comando agy usage --json', () => {
+  const out = normalizeAntigravity({
+    status: 'SUCCESS',
+    command: {
+      name: 'usage',
+      data: {
+        groups: [
+          {
+            name: 'Gemini',
+            buckets: [
+              { id: 'gemini-weekly', window: 'weekly', remaining_fraction: 0.7, reset_time: '2026-12-10T00:00:00Z' },
+              { id: 'gemini-5h', window: '5h', remaining_fraction: 0.9, reset_time: '2026-12-03T18:00:00Z' },
+            ],
+          },
+        ],
+      },
+    },
+  });
+  expect(out.windows).toHaveLength(2);
+  expect(out.windows[0]).toMatchObject({ group: 'Gemini', label: '5 horas', remaining: 90 });
+  expect(out.windows[1]).toMatchObject({ group: 'Gemini', label: 'Semanal', remaining: 70 });
+});
+
+test('Claude: normaliza créditos de redefinição (cedar_ember)', () => {
+  const now = Date.parse('2026-12-03T12:00:00Z');
+  const out = normalizeClaude({
+    five_hour: { utilization: 30, resets_at: '2026-12-03T15:00:00Z' },
+    cedar_ember: {
+      eligible: true,
+      grants: [
+        { id: 'g1', type: 'session', resets_left: 1, usable_now: true, ends_at: '2026-12-05T00:00:00Z' },
+        { id: 'g2', type: 'weekly', resets_left: 0, usable_now: true, ends_at: '2026-12-06T00:00:00Z' },
+      ],
+    },
+  }, now);
+  expect(out.resetCredits).toEqual([{ id: 'g1', title: 'Redefinição de 5 horas', expiresAt: Date.parse('2026-12-05T00:00:00Z') }]);
+});
+
+test('Codex: plano free usa janela mensal quando duração não é informada', () => {
+  const out = normalizeOpenAI({
+    plan_type: 'free',
+    rate_limit: { primary_window: { used_percent: 20, reset_at: 1800000000 } },
+  });
+  expect(out.windows[0]).toMatchObject({ label: 'Mensal', minutes: 43200, remaining: 80 });
+});
+
+test('Codex: inclui individualLimit e Claude inclui spend e zeroSpendCap', () => {
+  const codex = normalizeOpenAI({
+    plan_type: 'team',
+    rate_limit: {
+      primary_window: { used_percent: 15, limit_window_seconds: 18000 },
+      individualLimit: { remainingPercent: 72, resetsAt: 1800000000 },
+    },
+  });
+  expect(codex.windows.find(w => w.label === 'Crédito mensal')).toMatchObject({ remaining: 72, minutes: 43200 });
+
+  const claudeSpend = normalizeClaude({
+    five_hour: { utilization: 10 },
+    spend: { enabled: true, used: { amount_minor: 3000, currency: 'USD', exponent: 2 }, limit: { amount_minor: 10000, currency: 'USD', exponent: 2 } },
+  });
+  expect(claudeSpend.windows.find(w => w.label === 'Gasto mensal')).toMatchObject({ remaining: 70, isSpend: true });
+
+  const claudeZero = normalizeClaude({
+    five_hour: { utilization: 10 },
+    extra_usage: { is_enabled: true, monthly_limit: 0, used_credits: 0 },
+  });
+  expect(claudeZero.zeroSpendCap).toBe(true);
+});
+
+test('Claude: redeemClaudeResetCredit envia POST idempotente para a organização', async () => {
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'ai-notch-redeem-'));
+  try {
+    await fs.promises.writeFile(path.join(dir, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'tok-123' } }));
+    await fs.promises.writeFile(path.join(dir, '.claude.json'), JSON.stringify({ oauthAccount: { organizationUuid: 'org-abc' } }));
+    let seen = null;
+    const res = await redeemClaudeResetCredit(dir, 'grant_5h', {
+      home: dir,
+      fetchFn: async (url, opts) => {
+        seen = { url, method: opts.method, body: JSON.parse(opts.body) };
+        return { ok: true, status: 200, json: async () => ({ result: 'reset' }) };
+      },
+    });
+    expect(res.ok).toBe(true);
+    expect(seen.url).toBe('https://api.anthropic.com/api/organizations/org-abc/reset_rate_limits');
+    expect(seen.method).toBe('POST');
+    expect(seen.body.program).toBe('cedar_ember');
+    expect(seen.body.grant_id).toBe('grant_5h');
+    expect(typeof seen.body.request_id).toBe('string');
+  } finally {
+    await fs.promises.rm(dir, { recursive: true, force: true });
+  }
 });

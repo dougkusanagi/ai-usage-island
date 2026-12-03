@@ -6,7 +6,7 @@ export function messageCommand(provider, prompt) {
     if (provider === 'openai') return ['codex', 'exec', '--ephemeral', '--skip-git-repo-check',
         '--ignore-user-config', '--sandbox', 'read-only', '-c', 'approval_policy="never"',
         '-c', 'model_reasoning_effort="low"', '--', prompt];
-    if (provider === 'antigravity') return ['agy', '--print', '--disable-slash-commands', '--effort', 'low', '--', prompt];
+    if (provider === 'antigravity') return ['agy', '--disable-slash-commands', '--effort', 'low', `--print=${prompt}`];
     return ['claude', '--print', '--no-session-persistence', '--tools', '', '--strict-mcp-config',
         '--mcp-config', '{"mcpServers":{}}', '--setting-sources', '', '--disable-slash-commands',
         '--permission-mode', 'dontAsk', '--system-prompt', 'Responda brevemente. Não use ferramentas.', '--', prompt];
@@ -68,9 +68,13 @@ export async function sendResetMessage(account, cancellable) {
         if (account.provider === 'antigravity') {
             const dir = expandPath(account.profilePath).replace(/\/+$/, '');
             const home = /\/\.gemini\/antigravity-cli$/.test(dir) ? GLib.path_get_dirname(GLib.path_get_dirname(dir))
-                : /\/\.gemini$/.test(dir) ? GLib.path_get_dirname(dir) : dir;
-            launcher.setenv('HOME', home, true);
-            launcher.setenv('SSH_TTY', '1', true);
+                : /\/\.gemini$/.test(dir) ? GLib.path_get_dirname(dir) : null;
+            if (home) {
+                launcher.setenv('HOME', home, true);
+                launcher.setenv('SSH_TTY', '1', true);
+            } else {
+                for (const key of ['SSH_TTY', 'SSH_CONNECTION', 'SSH_CLIENT']) launcher.unsetenv(key);
+            }
         } else {
             launcher.setenv(account.provider === 'openai' ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR', expandPath(account.profilePath), true);
         }

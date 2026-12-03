@@ -13,6 +13,7 @@ import {initialsFor, cleanInitials} from './utils/initials.js';
 import {UsageBar} from './ui/bar.js';
 import {UsageRing, ringWithInitials} from './ui/ring.js';
 import {Notch} from './ui/notch.js';
+import {expiringResetCredits} from './providers/normalize.js';
 import {box, label, wrapped, glyph, button, iconButton, identity, segmented, toggle, settingRow, group, resetIcon, tooltip} from './ui/widgets.js';
 
 export default class AIUsageExtension extends Extension {
@@ -158,7 +159,7 @@ export default class AIUsageExtension extends Extension {
             antigravity: visible.filter(a => a.provider === 'antigravity'),
         };
         this._pulse = new St.Widget({style_class: 'ai-pulse', y_align: Clutter.ActorAlign.CENTER});
-        let first = true;
+        let first = true, anyExpiring = false;
         for (const provider of ['claude', 'openai', 'antigravity']) {
             const list = byProvider[provider];
             if (!list.length) continue;
@@ -169,10 +170,12 @@ export default class AIUsageExtension extends Extension {
             for (const account of list) {
                 const state = this._refresh.states.get(account.id), primary = state?.usage?.primary;
                 const percent = primary?.remaining ?? 0, failed = !primary;
+                const expiring = expiringResetCredits(state?.usage);
+                if (expiring.length) anyExpiring = true;
                 const chip = box(false, state?.error ? 'ai-chip-top ai-chip-err' : 'ai-chip-top', {
                     y_align: Clutter.ActorAlign.CENTER,
-                    accessible_name: `${account.name}, ${provider}: ${primary ? `${Math.round(percent)}% restante` : state?.error ?? 'aguardando consulta'}`});
-                const opts = {colored, dark: this._dark, failed};
+                    accessible_name: `${account.name}, ${provider}: ${primary ? `${Math.round(percent)}% restante` : state?.error ?? 'aguardando consulta'}${expiring.length ? `, ${expiring.length} redefinição perto de expirar` : ''}`});
+                const opts = {colored, dark: this._dark, failed, soon: expiring.length > 0};
                 const ring = multi ? ringWithInitials(percent, failed ? '!' : account.initials, opts) : new UsageRing(percent, opts, {y_align: Clutter.ActorAlign.CENTER});
                 const text = multi ? null : label(primary ? `${Math.round(percent)}%` : '--', 'ai-top-percent');
                 if (provider === 'openai' && text) chip.add_child(text);
@@ -184,6 +187,7 @@ export default class AIUsageExtension extends Extension {
             else { group.add_child(this._logo(provider)); group.add_child(items); }
             this._top.add_child(group);
         }
+        if (anyExpiring) this._pulse.add_style_class_name('ai-pulse-soon');
         this._notch.actor.accessible_name = 'AI Usage. ' + this._accounts.list().map(account => {
             const state = this._refresh.states.get(account.id), primary = state?.usage?.primary;
             return `${account.provider}, ${account.name}, ${account.initials}, ${primary ? `${state.error ? 'dados desatualizados, ' : ''}${Math.round(primary.remaining)}% restante, reset ${formatReset(visibleReset(primary), format)}` : state?.error ?? 'aguardando consulta'}`;
@@ -312,6 +316,19 @@ export default class AIUsageExtension extends Extension {
                     status.add_child(wrapped(state.messageSending ? 'Mensagem após reset: enviando…' : `Mensagem após reset: ${state.messageError}`,
                         state.messageError ? 'ai-error' : 'ai-caption', {x_expand: true}));
                     card.add_child(status);
+                }
+                const expiring = expiringResetCredits(state?.usage);
+                if (expiring.length) {
+                    const next = expiring[0];
+                    const expiryDate = new Date(next.expiresAt * 1000).toLocaleString('pt-BR', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'});
+                    const text = expiring.length === 1
+                        ? `Redefinição expira ${resetShort(next.expiresAt, 'relative')} (${expiryDate})`
+                        : `${expiring.length} redefinições perto de expirar · próxima ${resetShort(next.expiresAt, 'relative')}`;
+                    const warn = box(false, 'ai-reset-credit-warn', {reactive: true, track_hover: true});
+                    warn.add_child(new St.Widget({style_class: 'ai-reset-credit-dot', y_align: Clutter.ActorAlign.CENTER}));
+                    warn.add_child(wrapped(text, 'ai-reset-credit-text', {x_expand: true}));
+                    tooltip(warn, expiring.map(c => `${c.title}: expira em ${new Date(c.expiresAt * 1000).toLocaleString('pt-BR', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'})}`).join('\n'));
+                    card.add_child(warn);
                 }
                 if (state?.error) {
                     const callout = box(false, 'ai-callout');

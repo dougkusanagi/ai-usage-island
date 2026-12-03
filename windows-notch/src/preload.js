@@ -17,4 +17,5 @@ contextBridge.exposeInMainWorld('notch', {
   onPin: cb => ipcRenderer.on('pin', (_e, v) => cb(v)),
   onPrefs: cb => ipcRenderer.on('prefs', (_e, p) => cb(p)),
   prefs: () => ipcRenderer.invoke('prefs'),
+  redeemResetCredit: (accountId, grantId) => ipcRenderer.invoke('redeem-reset-credit', { accountId, grantId }),
 });

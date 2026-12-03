@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {initialsFor, cleanInitials} from '../ai-usage@guepardosys/utils/initials.js';
 import {formatReset, resetCompact, resetDetail, resetShort, updatedLabel} from '../ai-usage@guepardosys/utils/time.js';
-import {normalizeOpenAI, normalizeClaude, normalizeAntigravity, primaryWindow} from '../ai-usage@guepardosys/providers/normalize.js';
+import {normalizeOpenAI, normalizeResetCredits, expiringResetCredits, normalizeClaude, normalizeAntigravity, primaryWindow} from '../ai-usage@guepardosys/providers/normalize.js';
 test('automatic initials preserve Unicode, first/last words and manual limit', () => {
     for (const [name, expected] of [['Bruno Almeida','BA'],['Loja Online','LO'],['Trabalho','TR'],['João Pedro Silva','JS'],['  Érica   Dias ','ÉD'],['','']]) assert.equal(initialsFor(name), expected);
     assert.equal(cleanInitials('abcd'), 'ABC');
@@ -109,6 +109,21 @@ test('login helper follows the provider and safely quotes profile directories', 
     assert.equal(loginCommand('antigravity', '/tmp/ag-work'), "HOME='/tmp/ag-work' SSH_TTY=1 agy");
 });
 
+test('Codex reset credits filter available upcoming expiries within 3 days', () => {
+    const now = Date.parse('2026-12-01T12:00:00Z') / 1000;
+    const credits = normalizeResetCredits({
+        credits: [
+            {id: 'late', status: 'available', is_supported_by_plan: true, title: 'Full reset', expires_at: '2026-12-26T06:30:31Z'},
+            {id: 'soon', status: 'available', is_supported_by_plan: true, title: 'Full reset', expires_at: '2026-12-03T12:00:00Z'},
+            {id: 'used', status: 'redeemed', is_supported_by_plan: true, title: 'Full reset', expires_at: '2026-12-02T12:00:00Z'},
+            {id: 'past', status: 'available', is_supported_by_plan: true, title: 'Full reset', expires_at: '2026-11-30T12:00:00Z'},
+        ],
+    }, now);
+    assert.deepEqual(credits.map(c => c.id), ['soon', 'late']);
+    const expiring = expiringResetCredits({resetCredits: credits}, now);
+    assert.deepEqual(expiring.map(c => c.id), ['soon']);
+});
+
 test('Antigravity keeps only Gemini 5h and weekly windows and ignores Claude/GPT', () => {
     const result = normalizeAntigravity({
         response: {
@@ -138,4 +153,59 @@ test('Antigravity keeps only Gemini 5h and weekly windows and ignores Claude/GPT
     assert.equal(result.windows[1].remaining, 65);
     assert.equal(result.primary.reset, Date.parse('2026-11-24T23:00:00Z') / 1000);
     assert.throws(() => normalizeAntigravity({groups: [{displayName: 'Claude', buckets: [{bucketId: '3p-5h', remainingFraction: 0.5, window: '5h'}]}]}));
+});
+
+test('Claude normalizes cedar_ember reset credits and filters inactive grants', () => {
+    const now = Date.parse('2026-12-03T12:00:00Z') / 1000;
+    const result = normalizeClaude({
+        five_hour: {utilization: 40, resets_at: '2026-12-03T16:00:00Z'},
+        cedar_ember: {
+            eligible: true,
+            grants: [
+                {id: 'later', type: 'weekly', resets_left: 1, usable_now: true, ends_at: '2026-12-10T00:00:00Z'},
+                {id: 'paused', type: 'session', resets_left: 1, usable_now: true, paused: true, ends_at: '2026-12-05T00:00:00Z'},
+                {id: 'soon', type: 'session', resets_left: 2, usable_now: true, ends_at: '2026-12-05T00:00:00Z'},
+                {id: 'expired', type: 'full', resets_left: 1, usable_now: true, ends_at: '2026-12-01T00:00:00Z'},
+            ],
+        },
+    }, now);
+    assert.deepEqual(result.resetCredits.map(c => c.id), ['soon', 'later']);
+    assert.equal(result.resetCredits[0].title, 'Redefinição de 5 horas');
+    assert.equal(result.resetCredits[1].title, 'Redefinição semanal');
+    assert.equal(expiringResetCredits(result, now).length, 1);
+});
+
+test('Codex free and go plans fall back to monthly primary window', () => {
+    const result = normalizeOpenAI({
+        plan_type: 'free',
+        rate_limit: {primary_window: {used_percent: 25, reset_at: 1800000000}},
+    });
+    assert.equal(result.windows[0].label, 'Mensal');
+    assert.equal(result.windows[0].minutes, 43200);
+});
+
+test('Codex individualLimit and Claude spend/zeroSpendCap are normalized', () => {
+    const codex = normalizeOpenAI({
+        plan_type: 'team',
+        rate_limit: {
+            primary_window: {used_percent: 10, limit_window_seconds: 18000},
+            individualLimit: {remainingPercent: 65, resetsAt: 1800000000},
+        },
+    });
+    const ind = codex.windows.find(w => w.id === 'individual');
+    assert.equal(ind.label, 'Crédito mensal');
+    assert.equal(ind.remaining, 65);
+
+    const claudeSpend = normalizeClaude({
+        five_hour: {utilization: 20},
+        spend: {enabled: true, used: {amount_minor: 2500, currency: 'USD', exponent: 2}, limit: {amount_minor: 10000, currency: 'USD', exponent: 2}},
+    });
+    assert.equal(claudeSpend.spend.percent, 25);
+    assert.equal(claudeSpend.zeroSpendCap, false);
+
+    const claudeZero = normalizeClaude({
+        five_hour: {utilization: 20},
+        extra_usage: {is_enabled: true, monthly_limit: 0, used_credits: 0},
+    });
+    assert.equal(claudeZero.zeroSpendCap, true);
 });

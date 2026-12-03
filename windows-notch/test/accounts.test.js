@@ -113,3 +113,31 @@ test('envia o prompt pela entrada padrão, sem expor variáveis de chave', async
   expect(seen.args).toContain('--print');
   await expect(R.sendResetMessage({ provider: 'codex', profilePath: 'C:\\p', resetPrompt: 'x' }, { find: () => null })).rejects.toThrow('não encontrado');
 });
+
+test('findCli no Linux acha executável sem extensão', () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const R = require('../src/reset-message');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cli-'));
+  fs.writeFileSync(path.join(dir, 'claude'), '#!/bin/sh\n', { mode: 0o755 });
+  expect(R.findCli('claude', [dir], 'linux')).toBe(path.join(dir, 'claude'));
+  expect(R.findCli('codex', [dir], 'linux')).toBeNull();
+  fs.rmSync(dir, { recursive: true });
+});
+
+test('Antigravity desktop não força SSH_TTY nem sobrescreve HOME e usa --print=-', async () => {
+  const { EventEmitter } = require('node:events');
+  let seen;
+  const run = (file, args, opts) => {
+    const c = new EventEmitter();
+    c.stdout = new EventEmitter(); c.stderr = new EventEmitter();
+    c.stdin = { on() {}, end: () => { seen = { file, args, opts }; setImmediate(() => c.emit('close', 0)); } };
+    return c;
+  };
+  await R.sendResetMessage(
+    { provider: 'antigravity', profilePath: '/home/u/.config/Antigravity', resetPrompt: 'Oi' },
+    { find: () => '/usr/bin/agy', run },
+  );
+  expect(seen.args).toEqual(['--disable-slash-commands', '--effort', 'low', '--print=-']);
+  expect(seen.opts.env.SSH_TTY).toBeUndefined();
+  expect(seen.opts.env.HOME).not.toBe('/home/u/.config/Antigravity');
+});

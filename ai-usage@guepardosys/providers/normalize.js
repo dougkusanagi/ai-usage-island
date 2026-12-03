@@ -21,25 +21,102 @@ export function primaryWindow(windows) {
         windows.find(w => w.kind !== 'scoped' && w.minutes === 10080) ??
         windows.find(w => w.kind !== 'scoped') ?? windows[0] ?? null;
 }
-export function normalizeOpenAI(raw) {
+export const RESET_CREDIT_SOON_SECONDS = 3 * 24 * 60 * 60;
+
+export function normalizeResetCredits(raw, nowSeconds = Date.now() / 1000) {
+    const list = Array.isArray(raw?.credits) ? raw.credits : [];
+    return list
+        .filter(c => c && c.status === 'available' && c.is_supported_by_plan !== false)
+        .map(c => ({id: c.id ?? null, title: c.title ?? 'Redefinição de limite', expiresAt: resetSeconds(c.expires_at ?? c.expiresAt)}))
+        .filter(c => Number.isFinite(c.expiresAt) && c.expiresAt > nowSeconds)
+        .sort((a, b) => a.expiresAt - b.expiresAt);
+}
+
+export function expiringResetCredits(usage, nowSeconds = Date.now() / 1000, thresholdSeconds = RESET_CREDIT_SOON_SECONDS) {
+    if (!Array.isArray(usage?.resetCredits)) return [];
+    return usage.resetCredits.filter(c => Number.isFinite(c?.expiresAt) && c.expiresAt > nowSeconds && c.expiresAt - nowSeconds <= thresholdSeconds);
+}
+
+export function normalizeClaudeResetCredits(block, nowSeconds = Date.now() / 1000) {
+    if (!block?.eligible || !Array.isArray(block.grants)) return [];
+    const titleFor = grant => {
+        if (grant.gives_back_weekly) return 'Redefinição Fable';
+        if (grant.type === 'session') return 'Redefinição de 5 horas';
+        if (grant.type === 'weekly') return 'Redefinição semanal';
+        if (grant.type === 'full') return 'Redefinição completa';
+        const clears = Array.isArray(grant.clears) ? grant.clears : [];
+        const session = clears.includes('five_hour');
+        const other = clears.some(limit => limit !== 'five_hour');
+        return session && !other ? 'Redefinição de 5 horas' : other && !session ? 'Redefinição semanal' : 'Redefinição completa';
+    };
+    return block.grants
+        .filter(g => g && !g.paused && g.usable_now && (g.resets_left ?? 1) > 0 && g.ends_at != null)
+        .map(g => ({id: g.id ?? null, title: titleFor(g), expiresAt: resetSeconds(g.ends_at)}))
+        .filter(c => Number.isFinite(c.expiresAt) && c.expiresAt > nowSeconds)
+        .sort((a, b) => a.expiresAt - b.expiresAt);
+}
+
+function readClaudeSpend(raw) {
+    const spend = raw?.spend;
+    if (spend?.enabled && spend.used && spend.limit) {
+        const used = spend.used.amount_minor, limit = spend.limit.amount_minor;
+        if (typeof used === 'number' && typeof limit === 'number' && limit > 0 && used >= 0) {
+            return {
+                percent: Math.max(0, Math.min(100, (used / limit) * 100)),
+                used, limit, currency: spend.used.currency ?? null, exponent: spend.used.exponent ?? 2,
+                zeroSpendCap: false,
+            };
+        }
+    }
+    const extra = raw?.extra_usage;
+    if (extra?.is_enabled) {
+        const zeroSpendCap = extra.monthly_limit === 0;
+        const rawPct = typeof extra.used_credits === 'number' && typeof extra.monthly_limit === 'number' && extra.monthly_limit > 0
+            ? (extra.used_credits / extra.monthly_limit) * 100
+            : extra.utilization;
+        const percent = typeof rawPct === 'number' && Number.isFinite(rawPct) ? Math.max(0, Math.min(100, rawPct)) : null;
+        return {
+            percent, used: extra.used_credits ?? null, limit: extra.monthly_limit ?? null,
+            utilization: extra.utilization ?? null, zeroSpendCap,
+        };
+    }
+    return null;
+}
+
+export function normalizeOpenAI(raw, creditsRaw = null, nowSeconds = Date.now() / 1000) {
     const windows = [];
+    const isMonthlyPlan = raw.plan_type === 'free' || raw.plan_type === 'go';
     const add = (rate, prefix = '', scoped = false) => {
         if (!rate) return;
-        for (const [key, fallback] of [['primary_window', 300], ['secondary_window', 10080]]) {
+        for (const [key, fallback] of [['primary_window', isMonthlyPlan ? 43200 : 300], ['secondary_window', 10080]]) {
             const item = rate[key] ?? rate[key === 'primary_window' ? 'primary' : 'secondary'];
             const w = window(`${prefix}${key}`, '', item, fallback, scoped ? 'scoped' : 'main');
             if (w) {
-                w.label = `${prefix}${w.minutes === 300 ? '5 horas' : w.minutes === 10080 ? 'Semanal' : `${w.minutes / 60} horas`}`;
+                w.label = `${prefix}${w.minutes === 300 ? '5 horas' : w.minutes === 10080 ? 'Semanal' : w.minutes >= 43200 ? 'Mensal' : `${w.minutes / 60} horas`}`;
                 windows.push(w);
             }
         }
     };
-    add(raw.rate_limit ?? raw.rate_limits);
+    const rootRate = raw.rate_limits_by_limit_id?.codex ?? raw.rate_limit ?? raw.rate_limits;
+    add(rootRate);
+    const individual = rootRate?.individual_limit ?? rootRate?.individualLimit ?? raw.individual_limit ?? raw.individualLimit;
+    const indRemaining = individual?.remaining_percent ?? individual?.remainingPercent;
+    if (typeof indRemaining === 'number' && Number.isFinite(indRemaining)) {
+        windows.push({
+            id: 'individual',
+            label: 'Crédito mensal',
+            remaining: Math.max(0, Math.min(100, indRemaining)),
+            reset: resetSeconds(individual.reset_at ?? individual.resets_at ?? individual.resetsAt),
+            minutes: 43200,
+            kind: 'scoped',
+        });
+    }
     for (const rate of raw.additional_rate_limits ?? []) add(rate.rate_limit, `${rate.limit_name ?? rate.limit_id ?? 'Adicional'} · `, true);
     if (!windows.length) throw new Error('O provider não retornou limites de assinatura compatíveis.');
-    return {windows, primary: primaryWindow(windows), plan: raw.plan_type ?? null};
+    const resetCredits = creditsRaw ? normalizeResetCredits(creditsRaw, nowSeconds) : [];
+    return {windows, primary: primaryWindow(windows), plan: raw.plan_type ?? null, resetCredits};
 }
-export function normalizeClaude(raw) {
+export function normalizeClaude(raw, nowSeconds = Date.now() / 1000) {
     // Only the session (5h) and weekly windows are real limits. Other top-level
     // keys (per-model or codenamed buckets) are internal and are not shown.
     const windows = [];
@@ -59,9 +136,11 @@ export function normalizeClaude(raw) {
     windows.sort((a, b) => a.minutes - b.minutes);
     if (!windows.length) throw new Error('O Claude não retornou janelas de uso compatíveis.');
     const extra = raw.extra_usage;
+    const spend = readClaudeSpend(raw);
+    const resetCredits = normalizeClaudeResetCredits(raw.cedar_ember, nowSeconds);
     return {windows, primary: primaryWindow(windows), extra: extra?.is_enabled ? {
         used: extra.used_credits, limit: extra.monthly_limit, utilization: extra.utilization,
-    } : null};
+    } : null, spend, zeroSpendCap: spend?.zeroSpendCap === true, resetCredits};
 }
 function antigravityCadence(bucket) {
     const rawValues = bucket.window ? [bucket.window] : [bucket.bucketId ?? bucket.id, bucket.displayName ?? bucket.name];

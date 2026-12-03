@@ -1,5 +1,9 @@
 # Novidades
 
+## 2026-12-03 · 2026-12-03-visual-e-cotas
+
+Adiciona os estilos visuais **Vidro** e **Liquid Glass** (com shader WebGL/GLSL sob demanda) no Notch e nas Configurações, além de melhorias na normalização de cotas e resgate de créditos de redefinição do Claude. [Detalhes da atualização](changelog/2026-12-03-visual-e-cotas.md).
+
 ## 2026-11-30 · 2026-11-30-antigravity
 
 O Notch renova o login de perfis do app Antigravity em segundo plano e mostra as cotas por grupo. Esta entrega reúne o suporte ao Antigravity e as melhorias de contas, monitores e instalação. [Detalhes da atualização](changelog/2026-11-30-antigravity.md).

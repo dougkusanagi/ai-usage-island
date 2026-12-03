@@ -106,19 +106,21 @@ function antigravityCliHome(dir, home) {
   return null;
 }
 
-// Comando de PowerShell para entrar nesta conta, com o diretório como dado entre aspas simples.
+// Comando para entrar nesta conta usando o shell do caminho configurado.
 function loginCommand(provider, profilePath, home = os.homedir()) {
   let dir;
   try { dir = expandPath(profilePath, home); } catch { return ''; }
-  const q = v => `'${v.replaceAll("'", "''")}'`;
-  if (provider === 'codex') return `$env:CODEX_HOME=${q(dir)}; codex login`;
+  const windows = pathLib(dir, home) === path.win32;
+  const q = v => `'${v.replaceAll("'", windows ? "''" : "'\\''")}'`;
   if (provider === 'antigravity') {
     const cliHome = antigravityCliHome(dir, home);
     if (!cliHome) return `antigravity --user-data-dir=${q(dir)}`;
     const h = q(cliHome);
-    return `$env:USERPROFILE=${h}; $env:HOME=${h}; $env:SSH_TTY='1'; agy`;
+    return windows ? `$env:USERPROFILE=${h}; $env:HOME=${h}; $env:SSH_TTY='1'; agy`
+      : `HOME=${h} SSH_TTY=1 agy`;
   }
-  return `$env:CLAUDE_CONFIG_DIR=${q(dir)}; claude`;
+  const [env, cmd] = provider === 'codex' ? ['CODEX_HOME', 'codex login'] : ['CLAUDE_CONFIG_DIR', 'claude auth login'];
+  return windows ? `$env:${env}=${q(dir)}; ${cmd}` : `${env}=${q(dir)} ${cmd}`;
 }
 
 module.exports = {

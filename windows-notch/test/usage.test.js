@@ -44,6 +44,7 @@ test('resetMs aceita ms, segundos e texto inválido', () => {
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 const { profileName, discoverProfiles, loginCommand } = require('../src/usage');
 
 test('profileName gera nome e iniciais a partir do diretório', () => {
@@ -147,6 +148,7 @@ test('Antigravity: normaliza o resumo de cotas com 5 horas e semanal por grupo',
   expect(r.windows.map(w => [w.group, w.label, w.minutes, w.remaining])).toEqual([
     ['Gemini', '5 horas', 300, 71], ['Gemini', 'Semanal', 10080, 67],
     ['Claude e GPT', '5 horas', 300, 100], ['Claude e GPT', 'Semanal', 10080, 100]]);
+  expect(r.windows.map(w => w.isClaudeQuota)).toEqual([false, false, true, true]);
   expect(r.windows[1].reset).toBe(Date.parse('2026-12-01T19:34:13Z'));
   expect(() => normalizeAntigravity({ response: { groups: [] } })).toThrow('Antigravity');
   // A API do Google devolve os grupos sem o envelope `response` do servidor local.
@@ -159,11 +161,13 @@ test('Antigravity: normaliza o GetUserStatus do servidor local', () => {
   const r = normalizeAntigravity({ userStatus: { cascadeModelConfigData: { clientModelConfigs: [
     { label: 'Gemini 4 Neon (High)', modelId: 'gemini-4-neon-high', quotaInfo: { remainingFraction: 0.64, resetTime: reset } },
     { label: 'Gemini 3.8 Flash (Low)', modelId: 'gemini-3.8-flash-low', quotaInfo: { remainingFraction: 0.64, resetTime: reset } },
-    { label: 'Claude Opus 5.5 (High)', modelId: 'claude-opus-5-5-high', quotaInfo: { remainingFraction: 1, resetTime: reset } },
-    { label: 'GPT-OSS 120B (Medium)', modelId: 'gpt-oss-120b-medium', quotaInfo: { remainingFraction: 1, resetTime: reset } },
+    { label: 'Claude Opus 5.5 (High)', modelId: 'claude-opus-5-5-high', quotaInfo: { remainingFraction: 0.64, resetTime: reset } },
+    { label: 'GPT-OSS 120B (Medium)', modelId: 'gpt-oss-120b-medium', quotaInfo: { remainingFraction: 0.64, resetTime: reset } },
     { label: 'Sem cota', modelId: 'x' },
   ] } } });
-  expect(r.windows.map(w => [w.group, w.remaining])).toEqual([['Gemini', 64], ['Claude + GPT-OSS', 100]]);
+  expect(r.windows.map(w => [w.group, w.remaining, w.isClaudeQuota])).toEqual([
+    ['Gemini', 64, false], ['Claude + GPT-OSS', 64, true],
+  ]);
   expect(r.windows[0].reset).toBe(Date.parse(reset));
 });
 
@@ -197,13 +201,49 @@ test('Antigravity: normaliza saída JSON do comando agy usage --json', () => {
               { id: 'gemini-5h', window: '5h', remaining_fraction: 0.9, reset_time: '2026-12-03T18:00:00Z' },
             ],
           },
+          { name: 'Modelos de terceiros', buckets: [{ id: '3p-5h', window: '5h', remaining_fraction: 0.5 }] },
         ],
       },
     },
   });
-  expect(out.windows).toHaveLength(2);
+  expect(out.windows).toHaveLength(3);
   expect(out.windows[0]).toMatchObject({ group: 'Gemini', label: '5 horas', remaining: 90 });
   expect(out.windows[1]).toMatchObject({ group: 'Gemini', label: 'Semanal', remaining: 70 });
+  expect(out.windows[2]).toMatchObject({ group: 'Modelos de terceiros', isClaudeQuota: true });
+});
+
+test.skipIf(process.platform === 'win32')('Antigravity: encontra agy fora do PATH quando falta a cota semanal do Gemini', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'notch-agy-'));
+  const cliDir = path.join(home, '.local', 'bin');
+  const daemonDir = path.join(home, '.gemini', 'antigravity', 'daemon');
+  try {
+    fs.mkdirSync(cliDir, { recursive: true });
+    fs.mkdirSync(daemonDir, { recursive: true });
+    fs.writeFileSync(path.join(daemonDir, 'hub_123.json'), JSON.stringify({ httpPort: 123, csrfToken: 'test' }));
+    const groups = [{ name: 'Gemini Models', buckets: [
+      { window: '5h', remaining_fraction: 0.6 }, { window: 'weekly', remaining_fraction: 0.2 },
+    ] }];
+    const response = JSON.stringify({ status: 'SUCCESS', command: { data: { groups } } });
+    fs.writeFileSync(path.join(cliDir, 'agy'), `#!/bin/sh\n[ "$1 $2" = 'usage --json' ] || exit 1\nprintf '%s' '${response}'\n`, { mode: 0o755 });
+
+    const script = `
+      globalThis.fetch = async () => ({
+        ok: true,
+        json: async () => ({ groups: [{ name: 'Gemini Models', buckets: [{ window: '5h', remainingFraction: 0.6 }] }] }),
+      });
+      const { fetchAll } = require('./src/usage');
+      fetchAll(undefined, [], { accounts: [{ provider: 'antigravity', profilePath: '~/.config/Antigravity' }] })
+        .then(([account]) => console.log(JSON.stringify(account.windows)));
+    `;
+    const stdout = execFileSync(process.execPath, ['-e', script], {
+      cwd: path.join(__dirname, '..'), env: { HOME: home, PATH: '' }, encoding: 'utf8',
+    });
+    expect(JSON.parse(stdout).map(w => [w.group, w.minutes, w.remaining])).toEqual([
+      ['Gemini', 300, 60], ['Gemini', 10080, 20],
+    ]);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
 });
 
 test('Claude: normaliza créditos de redefinição (cedar_ember)', () => {

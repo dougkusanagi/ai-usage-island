@@ -47,7 +47,7 @@ const prefsFile = () => path.join(app.getPath('userData'), 'prefs.json');
 // displays: null = só o principal; [] = oculto. edges: posição por monitor (padrão: edge).
 // accounts: null = ainda não criadas (são geradas a partir dos perfis detectados na primeira execução).
 const DEFAULTS = { theme: 'system', surfaceStyle: DEFAULT_SURFACE_STYLE, displays: null, edge: 'top', edges: {}, locked: false, offsets: {},
-  accounts: null, resetFormat: '24h', coloredBars: true, resetAttempts: {} };
+  accounts: null, resetFormat: '24h', coloredBars: true, showAntigravityClaude: true, resetAttempts: {} };
 const RESET_FORMATS = ['24h', '12h', 'relative'];
 let prefsCache = null;
 function loadPrefs() {
@@ -56,6 +56,7 @@ function loadPrefs() {
   catch { prefsCache = { ...DEFAULTS }; }
   if (!EDGES.includes(prefsCache.edge)) prefsCache.edge = 'top';
   if (!RESET_FORMATS.includes(prefsCache.resetFormat)) prefsCache.resetFormat = '24h';
+  prefsCache.showAntigravityClaude = prefsCache.showAntigravityClaude !== false;
   prefsCache.surfaceStyle = normalizeSurfaceStyle(prefsCache.surfaceStyle);
   if (prefsCache.accounts !== null) prefsCache.accounts = accountsLib.cleanList(prefsCache.accounts);
   return prefsCache;
@@ -288,7 +289,8 @@ function settingsState() {
   return {
     ...monitorsState(),
     version: app.getVersion(),
-    prefs: { theme: p.theme, surfaceStyle: p.surfaceStyle, resetFormat: p.resetFormat, coloredBars: p.coloredBars, autoStart: startsWithSystem() },
+    prefs: { theme: p.theme, surfaceStyle: p.surfaceStyle, resetFormat: p.resetFormat, coloredBars: p.coloredBars,
+      showAntigravityClaude: p.showAntigravityClaude, autoStart: startsWithSystem() },
     accounts: p.accounts ?? [],
     defaults: { prompt: accountsLib.DEFAULT_RESET_PROMPT, dirs: accountsLib.DEFAULT_DIR, palette: accountsLib.PALETTE },
   };
@@ -312,6 +314,7 @@ function applySetting(s) {
   if (SURFACE_STYLES.includes(s.surfaceStyle)) return setPref({ surfaceStyle: s.surfaceStyle });
   if (RESET_FORMATS.includes(s.resetFormat)) return setPref({ resetFormat: s.resetFormat });
   if (typeof s.coloredBars === 'boolean') return setPref({ coloredBars: s.coloredBars });
+  if (typeof s.showAntigravityClaude === 'boolean') return setPref({ showAntigravityClaude: s.showAntigravityClaude });
   if (typeof s.autoStart === 'boolean') { setStartsWithSystem(s.autoStart); updateTrayMenu(); return; }
   const id = Number(s.id);
   const target = displayById(id);

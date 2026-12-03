@@ -18,7 +18,7 @@ const PROVIDERS = {
 };
 const SVG = 'http://www.w3.org/2000/svg';
 let data = null, closeTimer = null;
-let view = { resetFormat: '24h', coloredBars: true };
+let view = { resetFormat: '24h', coloredBars: true, showAntigravityClaude: true };
 
 // Verde, âmbar e vermelho conforme o que resta; com "Barras coloridas" desligado, usa a cor do texto.
 const color = r => !view.coloredBars ? 'var(--fg)' : r > 40 ? 'var(--ok)' : r > 15 ? 'var(--warn)' : 'var(--bad)';
@@ -225,13 +225,23 @@ function renderPanel(byProv) {
     }
     body.append(sec);
   }
-  if (!body.children.length) body.append(el('p', 'error', 'Nenhuma conta para mostrar. Adicione ou mostre uma conta em Configurações (⋯ > Configurações e contas).'));
+  if (!body.children.length) {
+    const message = data.accounts.length
+      ? 'As cotas do Antigravity estão ocultas. Altere a exibição em Ajustes.'
+      : 'Nenhuma conta para mostrar. Adicione ou mostre uma conta em Configurações (⋯ > Configurações e contas).';
+    body.append(el('p', 'error', message));
+  }
 }
 
 function render() {
   if (!data) return;
   const byProv = { claude: [], codex: [], antigravity: [] };
-  for (const a of data.accounts) byProv[a.provider]?.push(a);
+  for (const a of data.accounts) {
+    if (a.provider === 'antigravity' && a.ok && !view.showAntigravityClaude) {
+      const windows = a.windows.filter(w => !w.isClaudeQuota);
+      if (windows.length) byProv.antigravity.push({ ...a, windows });
+    } else byProv[a.provider]?.push(a);
+  }
   renderCompact(byProv);
   renderPanel(byProv);
   const hm = ms => new Date(ms).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
@@ -285,7 +295,8 @@ function applySurfaceStyle(style) {
   }
 }
 function applyPrefs(p) {
-  view = { resetFormat: p.resetFormat || '24h', coloredBars: p.coloredBars !== false };
+  view = { resetFormat: p.resetFormat || '24h', coloredBars: p.coloredBars !== false,
+    showAntigravityClaude: p.showAntigravityClaude !== false };
   setThemeUI(p.theme);
   render();
   edge = p.edge || 'top';

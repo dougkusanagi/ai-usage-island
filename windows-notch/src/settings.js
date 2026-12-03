@@ -84,10 +84,12 @@ function renderAjustes() {
   segmented($('surfaceStyle'), 'Estilo', [['solid', 'Sólido'], ['glass', 'Vidro'], ['liquid', 'Liquid Glass']], surfaceStyle, v => update({ surfaceStyle: v }));
   segmented($('resetFormat'), 'Formato do reset', [['24h', '24 h'], ['12h', '12 h'], ['relative', 'Relativo']], p.resetFormat, v => update({ resetFormat: v }));
   $('coloredBars').checked = p.coloredBars;
+  $('showAntigravityClaude').checked = p.showAntigravityClaude;
   $('autoStart').checked = p.autoStart;
   if ($('appVersion') && state.version) $('appVersion').textContent = `v${state.version}`;
 }
 $('coloredBars').addEventListener('change', e => update({ coloredBars: e.target.checked }));
+$('showAntigravityClaude').addEventListener('change', e => update({ showAntigravityClaude: e.target.checked }));
 $('autoStart').addEventListener('change', e => update({ autoStart: e.target.checked }));
 
 // ---- Contas: lista ----

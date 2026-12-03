@@ -4,13 +4,14 @@ const crypto = require('node:crypto');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { expandPath } = require('./accounts');
+const { antigravityCliHome, expandPath } = require('./accounts');
+const { findCli, launchSpec } = require('./reset-message');
 
 const clamp = v => Math.max(0, Math.min(100, v));
 
 function resetMs(value) {
-  if (typeof value === 'number') return value > 1e12 ? value : value * 1000;
-  if (typeof value === 'string') { const t = Date.parse(value); return Number.isFinite(t) ? t : null; }
+  if (typeof value === 'number') return value > 0 ? (value > 1e12 ? value : value * 1000) : null;
+  if (typeof value === 'string') { const t = Date.parse(value); return Number.isFinite(t) && t > 0 ? t : null; }
   return null;
 }
 
@@ -133,7 +134,7 @@ async function request(url, headers, opts = {}) {
 
 const PROVIDERS = {
   claude: { prefix: '.claude', file: '.credentials.json', env: 'CLAUDE_CONFIG_DIR', read: claude,
-    missing: 'Entre no Claude Code para ver os limites.' },
+    missing: 'Entre no Claude Code com uma assinatura neste perfil para ver os limites.' },
   codex: { prefix: '.codex', file: 'auth.json', env: 'CODEX_HOME', read: codex,
     missing: 'Entre no Codex CLI (codex login) para ver os limites.' },
   antigravity: { prefix: '.antigravity', file: 'User/globalStorage/state.vscdb', env: 'ANTIGRAVITY_USER_DATA_DIR', read: antigravity,
@@ -141,13 +142,22 @@ const PROVIDERS = {
 };
 
 async function claude(dir) {
-  const auth = await readJSON(path.join(dir, '.credentials.json'), PROVIDERS.claude.missing);
-  const o = auth.claudeAiOauth;
-  if (!o?.accessToken) throw new Error('Entre com uma assinatura Claude no Claude Code.');
-  if (o.expiresAt && o.expiresAt < Date.now()) throw new Error('Login expirado. Abra o Claude Code para renovar.');
-  const raw = await request('https://api.anthropic.com/api/oauth/usage?cedar_ember=1',
-    { Authorization: `Bearer ${o.accessToken}`, 'anthropic-beta': 'oauth-2025-04-20' });
-  return { ...normalizeClaude(raw), plan: o.subscriptionType ?? null };
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const auth = await readJSON(path.join(dir, '.credentials.json'), PROVIDERS.claude.missing);
+      const o = auth.claudeAiOauth;
+      if (!o?.accessToken) throw new Error(PROVIDERS.claude.missing);
+      if (o.expiresAt && o.expiresAt < Date.now()) throw new Error('Login expirado. Abra o Claude Code para renovar.');
+      const raw = await request('https://api.anthropic.com/api/oauth/usage?cedar_ember=1',
+        { Authorization: `Bearer ${o.accessToken}`, 'anthropic-beta': 'oauth-2025-04-20' });
+      return { ...normalizeClaude(raw), plan: o.subscriptionType ?? null };
+    } catch (e) {
+      // O Claude Code pode substituir .credentials.json durante a consulta; tenta 1 vez após breve pausa.
+      const transient = /Login recusado|Entre no Claude Code|Não foi possível ler o login local/.test(e.message);
+      if (!transient || attempt >= 1) throw e;
+      await sleep(1500);
+    }
+  }
 }
 
 const CLAUDE_GRANT_ID = /^[a-z0-9_-]{1,40}$/;
@@ -277,13 +287,20 @@ function antigravityGroupLabel(modelId) {
 
 // Resumo de cotas (RetrieveUserQuotaSummary ou `agy usage --json`): cada grupo tem 5 horas e semanal.
 function normalizeAntigravitySummary(raw, plan = null) {
-  const groups = raw?.command?.data?.groups ?? raw?.response?.groups ?? raw?.groups ?? [];
+  const groups = (raw?.command?.data?.groups ?? raw?.response?.groups ?? raw?.groups ?? []).slice()
+    .sort((a, b) => {
+      const aGem = /gemini/i.test(String(a?.displayName ?? a?.name ?? '')) ? 0 : 1;
+      const bGem = /gemini/i.test(String(b?.displayName ?? b?.name ?? '')) ? 0 : 1;
+      return aGem - bGem;
+    });
   const windows = [];
   for (const g of groups) {
-    const group = String(g.displayName ?? g.name ?? 'Modelos').replace(/\s+models?$/i, '').replace(/\band\b/gi, 'e');
+    const group = String(g.displayName ?? g.display_name ?? g.name ?? 'Modelos').replace(/\s+models?$/i, '').replace(/\band\b/gi, 'e');
+    const claudeGroup = /\bclaude\b/i.test(group);
     const order = { '5h': 0, weekly: 1 };
     const buckets = (g.buckets ?? [])
       .map(b => ({
+        id: b?.bucketId ?? b?.bucket_id ?? b?.id,
         window: b?.window,
         remainingFraction: b?.remainingFraction ?? b?.remaining_fraction,
         resetTime: b?.resetTime ?? b?.reset_time,
@@ -293,7 +310,8 @@ function normalizeAntigravitySummary(raw, plan = null) {
     for (const b of buckets) {
       const weekly = b.window === 'weekly';
       windows.push({ group, label: weekly ? 'Semanal' : '5 horas', minutes: weekly ? 10080 : 300,
-        remaining: clamp(b.remainingFraction * 100), reset: resetMs(b.resetTime) });
+        remaining: clamp(b.remainingFraction * 100), reset: resetMs(b.resetTime),
+        isClaudeQuota: claudeGroup || /^3p(?:[-_]|$)/i.test(b.id) });
     }
   }
   if (!windows.length) throw new Error('O Antigravity não informou limites de uso.');
@@ -319,16 +337,18 @@ function normalizeAntigravity(raw, plan = null) {
       grouped.set(label, { label, minutes: 300, remaining, reset });
     }
   }
-  // Famílias com a mesma cota (mesmo restante e renovação) viram uma linha só: Pro e Flash dividem a cota hoje.
+  // Cotas iguais só são agrupadas dentro da mesma família de modelos.
   const merged = new Map();
   for (const w of grouped.values()) {
-    const key = `${w.remaining}|${w.reset}`;
+    const family = w.label.startsWith('Gemini') ? 'Gemini' : ['Claude', 'GPT-OSS'].includes(w.label) ? 'Claude/GPT' : w.label;
+    const key = `${family}|${w.remaining}|${w.reset}`;
     const prev = merged.get(key);
     if (prev) prev.labels.push(w.label); else merged.set(key, { ...w, labels: [w.label] });
   }
   const windows = [...merged.values()].slice(0, 3).map(({ labels, label, ...w }) => ({
     ...w,
     label: '5 horas',
+    isClaudeQuota: labels.includes('Claude'),
     group: labels.length > 1 && labels.every(l => l.startsWith('Gemini')) ? 'Gemini'
       : labels.map(l => l.replace(/^Gemini /, '')).join(' + '),
   }));
@@ -500,23 +520,17 @@ async function antigravityCli(auth) {
 }
 
 
-function antigravityProfileHome(dir) {
-  const clean = path.resolve(dir);
-  const parent = path.dirname(clean);
-  if (path.basename(clean).toLowerCase() === '.gemini') return parent;
-  if (path.basename(clean).toLowerCase() === 'antigravity-cli' && path.basename(parent).toLowerCase() === '.gemini') {
-    return path.dirname(parent);
-  }
-  return clean;
-}
-
-// `agy usage --json` renova o token OAuth automaticamente quando disponível.
-function antigravityCliCommand(dir) {
-  const home = antigravityProfileHome(dir);
-  const bin = process.platform === 'win32' ? 'agy.cmd' : 'agy';
-  const env = { ...process.env, HOME: home, ...(process.platform === 'win32' ? { USERPROFILE: home } : {}) };
+// `agy usage --json` renova o token OAuth automaticamente e traz Gemini + Claude/GPT.
+function runAgyUsageInHome(home) {
+  const bin = findCli('agy');
+  if (!bin) return null;
+  const env = { ...process.env, HOME: home, ...(process.platform === 'win32' ? { USERPROFILE: home } : {}),
+    ...(home !== os.homedir() ? { SSH_TTY: '1' } : {}) };
+  let spec;
+  try { spec = launchSpec(bin, ['usage', '--json']); } catch { return null; }
+  const [file, args, opts] = spec;
   return new Promise(resolve => {
-    execFile(bin, ['usage', '--json'], { env, timeout: 25000, maxBuffer: 262144 }, (err, stdout) => {
+    execFile(file, args, { ...opts, env, windowsHide: true, timeout: 25000, maxBuffer: 262144 }, (err, stdout) => {
       if (err) return resolve(null);
       try {
         const parsed = JSON.parse(String(stdout).trim());
@@ -533,6 +547,10 @@ async function antigravity(dir) {
   const home = os.homedir();
   if (resolved === antigravityDefaultDir(home)) {
     const local = await antigravityLocal();
+    const geminiWindows = usage => new Set(usage?.windows.filter(w => /gemini/i.test(w.group)).map(w => w.minutes)).size;
+    if (geminiWindows(local) === 2) return local;
+    const cli = await runAgyUsageInHome(home);
+    if (geminiWindows(cli) > geminiWindows(local)) return cli;
     if (local) return local;
   }
   const candidates = [path.join(dir, 'User', 'globalStorage', 'state.vscdb'), path.join(dir, 'state.vscdb')];
@@ -543,7 +561,7 @@ async function antigravity(dir) {
   if (!dbFile) {
     const cliAuth = await readAntigravityCliAuth(dir);
     if (cliAuth) {
-      const fromCli = await antigravityCliCommand(dir);
+      const fromCli = await runAgyUsageInHome(antigravityCliHome(resolved, home) ?? resolved);
       if (fromCli) return fromCli;
       return antigravityCli(cliAuth);
     }

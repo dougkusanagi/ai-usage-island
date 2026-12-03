@@ -49,11 +49,12 @@ function validateAccount(v, newId = () => crypto.randomUUID()) {
   return {
     id: v.id || newId(), provider: v.provider, name, profilePath, initials, color: v.color,
     visible: v.visible !== false, autoResetMessage: v.autoResetMessage === true, resetPrompt,
+    ...(v.provider === 'antigravity' && { showAntigravityClaude: v.showAntigravityClaude !== false }),
   };
 }
 
 // Lê a lista guardada, descartando entradas inválidas e ids repetidos.
-function cleanList(raw) {
+function cleanList(raw, legacyShowAntigravityClaude = true) {
   if (!Array.isArray(raw)) return [];
   const seen = new Set();
   return raw.flatMap(v => {
@@ -61,6 +62,9 @@ function cleanList(raw) {
       const a = validateAccount(v);
       if (seen.has(a.id)) return [];
       seen.add(a.id);
+      if (a.provider === 'antigravity' && typeof v.showAntigravityClaude !== 'boolean') {
+        a.showAntigravityClaude = legacyShowAntigravityClaude !== false;
+      }
       return [a];
     } catch { return []; }
   });

@@ -19,7 +19,7 @@ export default class ClaudeProvider extends UsageProvider {
             cancellable.set_error_if_cancelled();
             try {
                 const {token} = await this.credentials(account, cancellable);
-                const raw = await this.request('https://api.anthropic.com/api/oauth/usage',
+                const raw = await this.request('https://api.anthropic.com/api/oauth/usage?cedar_ember=1',
                     {Authorization: `Bearer ${token}`, 'anthropic-beta': 'oauth-2025-04-20'}, cancellable);
                 return normalizeClaude(raw);
             } catch (error) {

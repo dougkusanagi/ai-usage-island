@@ -1,4 +1,6 @@
 // Leitura dos limites de assinatura. Tokens ficam só em memória e nunca são registrados.
+const { execFile } = require('node:child_process');
+const crypto = require('node:crypto');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
@@ -20,10 +22,54 @@ function toWindow(label, raw, minutes) {
   return { label, minutes: mins, remaining: clamp(100 - used), reset: resetMs(raw.reset_at ?? raw.resets_at) };
 }
 
-function normalizeClaude(raw) {
+function normalizeClaudeResetCredits(block, now = Date.now()) {
+  if (!block?.eligible || !Array.isArray(block.grants)) return [];
+  const titleFor = grant => {
+    if (grant.gives_back_weekly) return 'Redefinição Fable';
+    if (grant.type === 'session') return 'Redefinição de 5 horas';
+    if (grant.type === 'weekly') return 'Redefinição semanal';
+    if (grant.type === 'full') return 'Redefinição completa';
+    const clears = Array.isArray(grant.clears) ? grant.clears : [];
+    const session = clears.includes('five_hour');
+    const other = clears.some(limit => limit !== 'five_hour');
+    return session && !other ? 'Redefinição de 5 horas' : other && !session ? 'Redefinição semanal' : 'Redefinição completa';
+  };
+  return block.grants
+    .filter(g => g && !g.paused && g.usable_now && (g.resets_left ?? 1) > 0 && g.ends_at != null)
+    .map(g => ({ id: g.id ?? null, title: titleFor(g), expiresAt: resetMs(g.ends_at) }))
+    .filter(c => Number.isFinite(c.expiresAt) && c.expiresAt > now)
+    .sort((a, b) => a.expiresAt - b.expiresAt);
+}
+
+function readClaudeSpend(raw) {
+  const spend = raw?.spend;
+  if (spend?.enabled && spend.used && spend.limit) {
+    const used = spend.used.amount_minor, limit = spend.limit.amount_minor;
+    if (typeof used === 'number' && typeof limit === 'number' && limit > 0 && used >= 0) {
+      return { percent: clamp((used / limit) * 100), zeroSpendCap: false };
+    }
+  }
+  const extra = raw?.extra_usage;
+  if (extra?.is_enabled) {
+    const zeroSpendCap = extra.monthly_limit === 0;
+    const rawPct = typeof extra.used_credits === 'number' && typeof extra.monthly_limit === 'number' && extra.monthly_limit > 0
+      ? (extra.used_credits / extra.monthly_limit) * 100
+      : extra.utilization;
+    const percent = typeof rawPct === 'number' && Number.isFinite(rawPct) ? clamp(rawPct) : null;
+    return { percent, zeroSpendCap };
+  }
+  return null;
+}
+
+function normalizeClaude(raw, now = Date.now()) {
   const windows = [toWindow('5 horas', raw.five_hour, 300), toWindow('Semanal', raw.seven_day, 10080)].filter(Boolean);
   if (!windows.length) throw new Error('O Claude não informou limites de uso.');
-  return { windows };
+  const spend = readClaudeSpend(raw);
+  if (spend && spend.percent !== null) {
+    windows.push({ label: 'Gasto mensal', minutes: 43200, remaining: clamp(100 - spend.percent), reset: null, isSpend: true });
+  }
+  const resetCredits = normalizeClaudeResetCredits(raw.cedar_ember, now);
+  return { windows, resetCredits, ...(spend?.zeroSpendCap ? { zeroSpendCap: true } : {}) };
 }
 
 function normalizeResetCredits(raw, now = Date.now()) {
@@ -36,14 +82,26 @@ function normalizeResetCredits(raw, now = Date.now()) {
 }
 
 function normalizeOpenAI(raw, creditsRaw = null, now = Date.now()) {
-  const rate = raw.rate_limit ?? raw.rate_limits ?? {};
+  const rate = raw.rate_limits_by_limit_id?.codex ?? raw.rate_limit ?? raw.rate_limits ?? {};
+  const isMonthlyPlan = raw.plan_type === 'free' || raw.plan_type === 'go';
   const windows = [
-    toWindow('5 horas', rate.primary_window ?? rate.primary, 300),
+    toWindow(isMonthlyPlan ? 'Mensal' : '5 horas', rate.primary_window ?? rate.primary, isMonthlyPlan ? 43200 : 300),
     toWindow('Semanal', rate.secondary_window ?? rate.secondary, 10080),
   ].filter(Boolean);
   for (const w of windows) {
     if (w.minutes === 10080) w.label = 'Semanal';
+    else if (w.minutes >= 43200) w.label = 'Mensal';
     else if (w.minutes !== 300) w.label = `${Math.round(w.minutes / 60)} horas`;
+  }
+  const individual = rate.individual_limit ?? rate.individualLimit ?? raw.individual_limit ?? raw.individualLimit;
+  const indRemaining = individual?.remaining_percent ?? individual?.remainingPercent;
+  if (typeof indRemaining === 'number' && Number.isFinite(indRemaining)) {
+    windows.push({
+      label: 'Crédito mensal',
+      minutes: 43200,
+      remaining: clamp(indRemaining),
+      reset: resetMs(individual.reset_at ?? individual.resets_at ?? individual.resetsAt),
+    });
   }
   if (!windows.length) throw new Error('O Codex não informou limites de uso.');
   const resetCredits = creditsRaw ? normalizeResetCredits(creditsRaw, now) : [];
@@ -87,9 +145,56 @@ async function claude(dir) {
   const o = auth.claudeAiOauth;
   if (!o?.accessToken) throw new Error('Entre com uma assinatura Claude no Claude Code.');
   if (o.expiresAt && o.expiresAt < Date.now()) throw new Error('Login expirado. Abra o Claude Code para renovar.');
-  const raw = await request('https://api.anthropic.com/api/oauth/usage',
+  const raw = await request('https://api.anthropic.com/api/oauth/usage?cedar_ember=1',
     { Authorization: `Bearer ${o.accessToken}`, 'anthropic-beta': 'oauth-2025-04-20' });
   return { ...normalizeClaude(raw), plan: o.subscriptionType ?? null };
+}
+
+const CLAUDE_GRANT_ID = /^[a-z0-9_-]{1,40}$/;
+
+async function redeemClaudeResetCredit(dir, grantId, { fetchFn = fetch, home = os.homedir() } = {}) {
+  if (!CLAUDE_GRANT_ID.test(String(grantId ?? ''))) throw new Error('Identificador de crédito inválido.');
+  const auth = await readJSON(path.join(dir, '.credentials.json'), PROVIDERS.claude.missing);
+  const token = auth.claudeAiOauth?.accessToken?.trim();
+  if (!token) throw new Error('Entre novamente no Claude Code para resgatar redefinições.');
+  const cfgCandidates = [path.join(dir, '.claude.json'), path.join(home, '.claude.json')];
+  let organizationUuid = null;
+  for (const file of cfgCandidates) {
+    try {
+      const cfg = JSON.parse(await fs.readFile(file, 'utf8'));
+      if (cfg?.oauthAccount?.organizationUuid) {
+        organizationUuid = String(cfg.oauthAccount.organizationUuid).trim();
+        break;
+      }
+    } catch { /* tenta o próximo arquivo de conta */ }
+  }
+  if (!organizationUuid) throw new Error('Não foi possível identificar a organização da conta Claude.');
+  const requestId = crypto.randomUUID();
+  const res = await fetchFn(`https://api.anthropic.com/api/organizations/${encodeURIComponent(organizationUuid)}/reset_rate_limits`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'anthropic-beta': 'oauth-2025-04-20',
+      'Content-Type': 'application/json',
+      'User-Agent': 'AIQuotaNotch/0.1',
+    },
+    body: JSON.stringify({ program: 'cedar_ember', grant_id: grantId, request_id: requestId }),
+    redirect: 'manual',
+    signal: AbortSignal.timeout(25000),
+  });
+  if (res.status === 429) throw new Error('O Claude limitou tentativas de resgate. Tente novamente em instantes.');
+  if (res.status === 401 || res.status === 403) throw new Error('Entre novamente no Claude Code para resgatar redefinições.');
+  if (!res.ok) throw new Error(`Não foi possível resgatar a redefinição (HTTP ${res.status}).`);
+  const data = await res.json().catch(() => ({}));
+  const messages = {
+    reset: 'Limite redefinido com sucesso.',
+    not_limited: 'Você não está com limite atingido no momento.',
+    already_used: 'Esta redefinição já foi usada.',
+    cooldown: 'As redefinições estão em período de espera. Tente mais tarde.',
+    ineligible: 'Esta conta não tem redefinição disponível.',
+    unavailable: 'Redefinição indisponível no momento.',
+  };
+  return { ok: data.result === 'reset', result: data.result ?? 'unavailable', message: messages[data.result] ?? 'Não foi possível confirmar a redefinição.' };
 }
 
 async function codex(dir) {
@@ -170,14 +275,20 @@ function antigravityGroupLabel(modelId) {
   return modelId ? String(modelId).slice(0, 18) : 'Cota';
 }
 
-// Resumo de cotas (RetrieveUserQuotaSummary): cada grupo de modelos tem um limite de 5 horas e um semanal.
+// Resumo de cotas (RetrieveUserQuotaSummary ou `agy usage --json`): cada grupo tem 5 horas e semanal.
 function normalizeAntigravitySummary(raw, plan = null) {
-  const groups = raw?.response?.groups ?? raw?.groups ?? [];
+  const groups = raw?.command?.data?.groups ?? raw?.response?.groups ?? raw?.groups ?? [];
   const windows = [];
   for (const g of groups) {
-    const group = String(g.displayName ?? 'Modelos').replace(/\s+models?$/i, '').replace(/\band\b/gi, 'e');
+    const group = String(g.displayName ?? g.name ?? 'Modelos').replace(/\s+models?$/i, '').replace(/\band\b/gi, 'e');
     const order = { '5h': 0, weekly: 1 };
-    const buckets = (g.buckets ?? []).filter(b => typeof b?.remainingFraction === 'number' && b.window in order)
+    const buckets = (g.buckets ?? [])
+      .map(b => ({
+        window: b?.window,
+        remainingFraction: b?.remainingFraction ?? b?.remaining_fraction,
+        resetTime: b?.resetTime ?? b?.reset_time,
+      }))
+      .filter(b => typeof b.remainingFraction === 'number' && b.window in order)
       .sort((a, b) => order[a.window] - order[b.window]);
     for (const b of buckets) {
       const weekly = b.window === 'weekly';
@@ -190,7 +301,9 @@ function normalizeAntigravitySummary(raw, plan = null) {
 }
 
 function normalizeAntigravity(raw, plan = null) {
-  if (Array.isArray(raw?.response?.groups) || Array.isArray(raw?.groups)) return normalizeAntigravitySummary(raw, plan);
+  if (Array.isArray(raw?.command?.data?.groups) || Array.isArray(raw?.response?.groups) || Array.isArray(raw?.groups)) {
+    return normalizeAntigravitySummary(raw, plan);
+  }
   // Aceita a resposta da API (buckets) ou o GetUserStatus do servidor local (quotaInfo por modelo).
   const configs = raw?.userStatus?.cascadeModelConfigData?.clientModelConfigs;
   const buckets = Array.isArray(raw?.buckets) ? raw.buckets
@@ -387,6 +500,34 @@ async function antigravityCli(auth) {
 }
 
 
+function antigravityProfileHome(dir) {
+  const clean = path.resolve(dir);
+  const parent = path.dirname(clean);
+  if (path.basename(clean).toLowerCase() === '.gemini') return parent;
+  if (path.basename(clean).toLowerCase() === 'antigravity-cli' && path.basename(parent).toLowerCase() === '.gemini') {
+    return path.dirname(parent);
+  }
+  return clean;
+}
+
+// `agy usage --json` renova o token OAuth automaticamente quando disponível.
+function antigravityCliCommand(dir) {
+  const home = antigravityProfileHome(dir);
+  const bin = process.platform === 'win32' ? 'agy.cmd' : 'agy';
+  const env = { ...process.env, HOME: home, ...(process.platform === 'win32' ? { USERPROFILE: home } : {}) };
+  return new Promise(resolve => {
+    execFile(bin, ['usage', '--json'], { env, timeout: 25000, maxBuffer: 262144 }, (err, stdout) => {
+      if (err) return resolve(null);
+      try {
+        const parsed = JSON.parse(String(stdout).trim());
+        resolve(parsed?.status === 'SUCCESS' ? normalizeAntigravity(parsed) : null);
+      } catch {
+        resolve(null);
+      }
+    });
+  });
+}
+
 async function antigravity(dir) {
   const resolved = path.resolve(dir);
   const home = os.homedir();
@@ -401,7 +542,11 @@ async function antigravity(dir) {
   }
   if (!dbFile) {
     const cliAuth = await readAntigravityCliAuth(dir);
-    if (cliAuth) return antigravityCli(cliAuth);
+    if (cliAuth) {
+      const fromCli = await antigravityCliCommand(dir);
+      if (fromCli) return fromCli;
+      return antigravityCli(cliAuth);
+    }
     throw new Error(PROVIDERS.antigravity.missing);
   }
   let rawToken;
@@ -549,4 +694,4 @@ async function fetchAll(home, previous = [], { providers, gapMs = 0, accounts } 
   return done.flat();
 }
 
-module.exports = { keepStale, backoffMs, normalizeClaude, normalizeOpenAI, normalizeResetCredits, normalizeAntigravity, extractAntigravityToken, extractAntigravityRefreshToken, oauthClientCandidates, resetMs, profileName, initialsOf, loginCommand, discoverProfiles, fetchAll, demo };
+module.exports = { keepStale, backoffMs, normalizeClaude, normalizeClaudeResetCredits, normalizeOpenAI, normalizeResetCredits, normalizeAntigravity, extractAntigravityToken, extractAntigravityRefreshToken, oauthClientCandidates, redeemClaudeResetCredit, resetMs, profileName, initialsOf, loginCommand, discoverProfiles, fetchAll, demo };

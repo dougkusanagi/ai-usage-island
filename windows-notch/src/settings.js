@@ -152,7 +152,8 @@ async function openEditor(a) {
 
   const auto = el('label', 'line');
   const autoBox = el('input'); autoBox.type = 'checkbox'; autoBox.checked = f.autoResetMessage;
-  const autoText = el('span', null, 'Mensagem após o reset de 5 h'); autoText.append(el('small', null, 'Quando a janela de 5 h ficar livre, envia uma mensagem curta pelo CLI desta conta. Isso inicia a próxima janela e usa um pouco do limite. Uma tentativa a cada 5 minutos, no máximo. O app precisa estar aberto e o CLI da conta, instalado e com login.'));
+  const autoDesc = el('small', null, '');
+  const autoText = el('span', null, 'Mensagem após o reset de 5 h'); autoText.append(autoDesc);
   auto.append(autoText, autoBox);
   const prompt = field('Prompt', f.resetPrompt, { max: 2000 });
 
@@ -181,11 +182,16 @@ async function openEditor(a) {
     const missingCli = Boolean(cmd.cliName && !cmd.cliInstalled);
     installBtn.hidden = !missingCli;
     if (missingCli && !installingCli) installBtn.textContent = `Instalar ${cmd.cliName}`;
+    const shellName = /win/i.test(navigator.platform) ? 'PowerShell' : 'terminal';
     loginHint.textContent = !cmd.login
       ? 'Informe um diretório válido para ver o comando de login.'
       : missingCli
-        ? `CLI ${cmd.cliName} não encontrado. Instale-o ou rode no PowerShell:`
-        : 'Para entrar nesta conta, rode no PowerShell:';
+        ? `CLI ${cmd.cliName} não encontrado. Instale-o ou rode no ${shellName}:`
+        : `Para entrar nesta conta, rode no ${shellName}:`;
+    const agyNote = f.provider === 'antigravity' && cmd.login && !cmd.login.includes('agy')
+      ? ' Para o envio automático, rode também "agy" no terminal para autenticar o CLI.'
+      : '';
+    autoDesc.textContent = `Quando a janela de 5 h ficar livre, envia uma mensagem curta pelo CLI desta conta. Isso inicia a próxima janela e usa um pouco do limite. Uma tentativa a cada 5 minutos, no máximo. O app precisa estar aberto e o CLI da conta, instalado e com login.${agyNote}`;
   }
 
   name.input.addEventListener('input', () => {

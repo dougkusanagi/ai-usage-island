@@ -26,7 +26,7 @@ function shouldSendResetMessage(usage, lastAttempt = 0, now = Date.now()) {
 function messageCommand(provider, mcp = '') {
   if (provider === 'codex') return ['exec', '--ephemeral', '--skip-git-repo-check', '--ignore-user-config', '--sandbox', 'read-only',
     '-c', 'approval_policy=never', '-c', 'model_reasoning_effort=low', '-'];
-  if (provider === 'antigravity') return ['--print', '--disable-slash-commands', '--effort', 'low'];
+  if (provider === 'antigravity') return ['--disable-slash-commands', '--effort', 'low', '--print=-'];
   return ['--print', '--no-session-persistence', '--tools', '', '--strict-mcp-config', '--mcp-config', mcp,
     '--setting-sources', '', '--disable-slash-commands', '--permission-mode', 'dontAsk',
     '--system-prompt', 'Responda brevemente. Não use ferramentas.'];
@@ -56,7 +56,9 @@ function findCli(name, dirs = cliDirs(), platform = process.platform) {
 function cliFailure(provider, diagnostic, status) {
   const cli = provider === 'codex' ? 'Codex' : provider === 'antigravity' ? 'Antigravity' : 'Claude';
   if (/not logged in|authentication|unauthorized|invalid.{0,20}token|login required|please.{0,20}log ?in|oauth.{0,30}expired/i.test(diagnostic))
-    return `Login ${cli} inválido ou expirado. Entre novamente pelo CLI no perfil cadastrado.`;
+    return provider === 'antigravity'
+      ? 'Login Antigravity inválido ou expirado. Rode "agy" no terminal para entrar.'
+      : `Login ${cli} inválido ou expirado. Entre novamente pelo CLI no perfil cadastrado.`;
   if (/model.{0,80}(not found|not available|not supported|does not exist|invalid)|invalid.{0,30}model/i.test(diagnostic))
     return `Modelo indisponível no ${cli}. Confira o modelo e o acesso da assinatura no CLI.`;
   if (/unknown option|unexpected argument|unrecognized option/i.test(diagnostic))
@@ -92,8 +94,13 @@ async function sendResetMessage(account, { find = findCli, run = spawn } = {}) {
     for (const k of SECRET_ENV) delete env[k];
     if (account.provider === 'antigravity') {
       const dir = expandPath(account.profilePath);
-      const h = antigravityCliHome(dir) ?? dir;
-      env.USERPROFILE = h; env.HOME = h; env.SSH_TTY = '1';
+      const h = antigravityCliHome(dir);
+      if (h) {
+        env.USERPROFILE = h; env.HOME = h; env.SSH_TTY = '1';
+      } else {
+        // Perfil do app desktop: não forçar SSH_TTY para o agy ler o login salvo no chaveiro do sistema.
+        delete env.SSH_TTY; delete env.SSH_CONNECTION; delete env.SSH_CLIENT;
+      }
     } else {
       env[account.provider === 'codex' ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR'] = expandPath(account.profilePath);
     }

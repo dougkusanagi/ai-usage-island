@@ -1,8 +1,8 @@
 export function resetSeconds(value) {
-    if (typeof value === 'number') return value > 1e12 ? value / 1000 : value;
+    if (typeof value === 'number') return value > 0 ? (value > 1e12 ? value / 1000 : value) : null;
     if (typeof value === 'string') {
         const parsed = Date.parse(value);
-        return Number.isFinite(parsed) ? parsed / 1000 : null;
+        return Number.isFinite(parsed) && parsed > 0 ? parsed / 1000 : null;
     }
     return null;
 }

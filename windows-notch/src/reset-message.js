@@ -65,6 +65,8 @@ function cliFailure(provider, diagnostic, status) {
     return `CLI ${cli} incompatível com as opções de envio. Atualize o CLI.`;
   if (/usage limit|rate.limit|hit your limit|quota|limit reached/i.test(diagnostic))
     return `Limite de uso atingido no ${cli}. Aguarde a liberação da assinatura.`;
+  if (/failed to connect|econnrefused|enotfound|etimedout|network|reconnecting|websocket|socket hang up|tls|certificate/i.test(diagnostic))
+    return `Falha de conexão ao enviar pelo CLI ${cli}. Tentaremos novamente se a janela continuar livre.`;
   return `O CLI ${cli} encerrou com código ${status}. Confira o login no perfil cadastrado.`;
 }
 

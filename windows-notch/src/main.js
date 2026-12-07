@@ -5,7 +5,7 @@ const { fetchAll, demo, discoverProfiles, redeemClaudeResetCredit } = require('.
 const { buildLayout, titleFor, writeLayout } = require('./linux-layout');
 const linuxDesktop = require('./linux-desktop');
 const accountsLib = require('./accounts');
-const { shouldSendResetMessage, sendResetMessage } = require('./reset-message');
+const { shouldSendResetMessage, sendResetMessage, sessionWindow } = require('./reset-message');
 const { POLICY, ACCOUNT_GAP_MS, newState, dueAt, canFetch, afterFetch, isStale } = require('./schedule');
 const { isSide, displayKey, offsetKey, selectedDisplays, edgeFor, offsetFor } = require('./displays');
 const { cliNameFor, cliInstalled, installCli } = require('./cli-install');
@@ -205,15 +205,33 @@ async function refresh(opts = {}) {
 
 // Dados enviados ao notch: só contas cadastradas e visíveis, na ordem da lista, com nome, iniciais e cor atuais.
 const msgStatus = new Map(); // id da conta -> resultado da última mensagem após reset
+const MSG_ERROR_TTL_MS = 15 * 60e3;
+function activeMsgStatus(a, now = Date.now()) {
+  const st = msgStatus.get(a.id);
+  if (!st) return undefined;
+  if (st.sending) return st;
+  const w = sessionWindow(a);
+  if (a.ok && w && Number.isFinite(w.reset) && w.reset > now) {
+    msgStatus.delete(a.id);
+    return undefined;
+  }
+  if (st.ok === false && now - (st.at ?? 0) > MSG_ERROR_TTL_MS) {
+    msgStatus.delete(a.id);
+    return undefined;
+  }
+  return st;
+}
+
 function view() {
   const cfg = loadPrefs().accounts;
   if (DEMO || !cfg) return last;
+  const now = Date.now();
   const byId = new Map(cfg.map((a, i) => [a.id, { ...a, i }]));
   const accounts = last.accounts.filter(a => byId.get(a.id)?.visible).sort((a, b) => byId.get(a.id).i - byId.get(b.id).i)
     .map(a => {
       const c = byId.get(a.id);
       return { ...a, name: c.name, initials: c.initials, color: c.color,
-        showAntigravityClaude: c.showAntigravityClaude, resetMsg: msgStatus.get(a.id) };
+        showAntigravityClaude: c.showAntigravityClaude, resetMsg: activeMsgStatus(a, now) };
     });
   return { ...last, accounts };
 }
@@ -222,6 +240,8 @@ function view() {
 function autoResetMessages(fresh, now) {
   const cfg = new Map((loadPrefs().accounts ?? []).map(a => [a.id, a]));
   for (const a of fresh) {
+    const w = sessionWindow(a);
+    if (a.ok && !a.stale && w && Number.isFinite(w.reset) && w.reset > now) msgStatus.delete(a.id);
     const acc = cfg.get(a.id);
     if (!acc?.autoResetMessage || !a.ok || a.stale) continue;
     if (!shouldSendResetMessage(a, loadPrefs().resetAttempts?.[a.id] ?? 0, now)) continue;

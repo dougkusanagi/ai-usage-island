@@ -1,1 +1,4 @@
-Alterado: o dock, as janelas e os ajustes agora usam um ?cone com dois medidores conc?ntricos.
+---
+tipo: Alterado
+---
+O dock, as janelas e os ajustes agora usam um ícone com dois medidores concêntricos.

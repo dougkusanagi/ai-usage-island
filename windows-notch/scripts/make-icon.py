@@ -16,7 +16,7 @@ def rings(track):
         d.arc(box, -90, -90 + 360 * pct, fill=color, width=110)
     return img
 
-# Base em degrad? e dois medidores conc?ntricos com pontas arredondadas.
+# Base em degradê e dois medidores concêntricos com pontas arredondadas.
 
 app = Image.new('RGBA', (S, S))
 mask = Image.new('L', app.size)

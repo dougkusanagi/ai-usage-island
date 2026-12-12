@@ -12,6 +12,7 @@ flowchart LR
   Windows[Fundo atrás do notch] -->|Leitura opcional| Auxiliar
   Auxiliar -->|Pixels em memória| Principal
   Principal -->|Textura local| Notch
+  GNOME -->|Recorte autorizado via socket local| Principal
   Principal -->|Posição no Linux| GNOME[Extensão auxiliar do GNOME]
 ```
 
@@ -23,4 +24,4 @@ flowchart LR
 
 ## Decisões
 
-Veja a [decisão sobre a refração local](adr/0013-refracao-local-no-windows.md).
+Veja as decisões de refração no [Windows](adr/0013-refracao-local-no-windows.md) e no [GNOME](adr/0014-refracao-no-gnome.md).

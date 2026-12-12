@@ -47,15 +47,15 @@ bun install
 bun run dist   # gera out\AI Quota Notch Setup <versão>.exe (NSIS, por usuário, sem admin)
 ```
 
-Para incluir a refração da área de trabalho, gere o instalador no Windows. O app não é assinado, então o SmartScreen avisa na primeira execução. O ícone na bandeja é o plano B se o notch ficar escondido: clique atualiza, botão direito abre o menu (Atualizar, Iniciar com o Windows, Sair). `bun run icon` regenera o ?cone de an?is conc?ntricos do dock, das janelas e dos ajustes em `assets/icon.*` (precisa do `uv`).
+Para incluir o auxiliar de refração do Windows, gere o instalador no Windows. O app não é assinado, então o SmartScreen avisa na primeira execução. O ícone na bandeja é o plano B se o notch ficar escondido: clique atualiza, botão direito abre o menu (Atualizar, Iniciar com o Windows, Sair). `bun run icon` regenera o ícone de anéis concêntricos do dock, das janelas e dos ajustes em `assets/icon.*` (precisa do `uv`).
 
 Preferências e contas (sem credenciais) ficam em `%APPDATA%\ai-quota-notch\prefs.json`.
 
 ## Linux (Ubuntu/GNOME, protótipo)
 
-No GNOME com Wayland, atualize o **AI Notch Helper** e entre novamente na sess?o. Em **Ajustes ? Apar?ncia**, escolha **Liquid Glass**, ligue **Refratar o fundo do GNOME** e autorize cada janela do notch. A op??o vem desligada. A extens?o l? a ?rea da janela em mem?ria e a envia ao app por um socket local. A autoriza??o vale at? fechar a janela. Se negar, reinicie o app para autorizar novamente. Sem autoriza??o ou sem a extens?o atualizada, o Liquid Glass continua com o efeito local.
+No GNOME com Wayland, atualize o **AI Notch Helper** e entre novamente na sessão. Em **Ajustes → Aparência**, escolha **Liquid Glass**, ligue **Refratar o fundo do GNOME** e autorize cada janela do notch. A opção vem desligada. A extensão lê a área da janela em memória e a envia ao app por um socket local. A autorização vale até fechar a janela. Se negar, reinicie o app para autorizar novamente. Sem autorização ou sem a extensão atualizada, o Liquid Glass continua com o efeito local.
 
-Para verificar, coloque uma janela com cores contrastantes atr?s do notch e mova-a. Confira se as cores acompanham o fundo nas quatro bordas, com o painel aberto e fechado. Desligue a op??o e confirme que a imagem do fundo deixa de acompanhar a janela.
+Para verificar, coloque uma janela com cores contrastantes atrás do notch e mova-a. Confira se as cores acompanham o fundo nas quatro bordas, com o painel aberto e fechado. Desligue a opção e confirme que a imagem do fundo deixa de acompanhar a janela.
 
 No Linux o app roda em Wayland nativo. Como o Wayland não deixa recortar a área de cliques, a janela tem o tamanho do notch e muda de tamanho junto com ele, sem "janela fantasma" transparente. A bandeja usa `assets/tray-linux.png` (anéis claros, visíveis na barra escura) e só aparece com a extensão AppIndicator ativa. Uma extensão pequena, `ai-notch-helper@guepardosys`, lê `$XDG_RUNTIME_DIR/ai-notch/layout.json` (gravado pelo app) e posiciona as janelas `ai-notch:*`, deixando-as por cima e em todos os workspaces; ela também tira o notch da lista de apps do dock (a janela de Configurações continua aparecendo). Depois de atualizar a extensão, reinicie a sessão. A extensão `ai-usage@guepardosys` não muda.
 Quando uma janela entra em tela cheia, o helper oculta a superfície do notch naquele monitor até a saída desse modo, sem depender da minimização da janela Electron.

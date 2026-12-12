@@ -385,7 +385,7 @@ body[data-style="glass"] {
   background-attachment: fixed;
 }
 body[data-style="liquid"] {
-  --muted: #b4b8c6;
+  --muted: #d4dced;
   --line: rgba(255, 255, 255, .15);
   --line-strong: rgba(255, 255, 255, .26);
   --surface: rgba(16, 19, 28, .66);
@@ -395,21 +395,30 @@ body[data-style="liquid"] {
 }
 body[data-style="glass"] .group,
 body[data-style="glass"] .card,
-body[data-style="glass"] .tabs,
-body[data-style="liquid"] .group,
-body[data-style="liquid"] .card,
-body[data-style="liquid"] .tabs {
+body[data-style="glass"] .tabs {
   backdrop-filter: blur(20px) saturate(150%);
-  -webkit-backdrop-filter: blur(20px) saturate(150%);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .15), 0 8px 26px rgba(0, 0, 0, .24);
 }
-body[data-style="liquid"] .group,
-body[data-style="liquid"] .card,
-body[data-style="liquid"] .tabs {
-  backdrop-filter: blur(24px) saturate(170%);
-  -webkit-backdrop-filter: blur(24px) saturate(170%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .24), inset 0 -1px 0 rgba(130, 190, 255, .08), 0 10px 30px rgba(0, 0, 0, .28);
+body[data-style="liquid"] :is(.group, .card, .tabs) {
+  border-radius: 21px;
+  border-color: #ffffff38;
+  box-shadow: 0 8px 20px #050a1b32, 0 1px 3px #050a1b2a;
 }
+body[data-style="liquid"]:not(.css-glass) :is(.group, .card, .tabs) {
+  background: linear-gradient(155deg, #ffffff09, #090e1f38);
+}
+body[data-style="liquid"] :is(.seg, .edges, .tabs, .seg button, .tabs button, .edges button) {
+  border-radius: 999px;
+}
+body[data-style="liquid"] :is(.seg, .edges, .tabs) { padding: 3px; }
+body[data-style="liquid"] :is(.seg, .edges, .tabs) button:is([aria-checked="true"], [aria-selected="true"], [aria-pressed="true"]) {
+  background: linear-gradient(145deg, #ffffff38, #ffffff14), var(--surface-2);
+  box-shadow: inset 0 1px 1px #ffffff8c, inset 0 -1px 1px #ffffff2b, 0 2px 4px #0002;
+}
+body[data-style="liquid"] :is(.seg, .tabs, .edges) button:active { transform: scale(.96); }
+body[data-style="liquid"] .line { padding: 13px 20px; }
+body[data-style="liquid"] .line-text strong { font-weight: 600; }
+body[data-style="liquid"] .sec { color: var(--fg); font-size: 13px; padding-left: 12px; }
 body[data-style="glass"] .seg,
 body[data-style="glass"] .edges,
 body[data-style="liquid"] .seg,
@@ -443,7 +452,7 @@ body[data-style="liquid"] .preview-mon i {
     background-attachment: fixed;
   }
   body[data-style="liquid"] {
-    --muted: #484a54;
+    --muted: #343b54;
     --line: rgba(15, 23, 42, .11);
     --line-strong: rgba(15, 23, 42, .19);
     --surface: rgba(255, 255, 255, .68);
@@ -457,11 +466,9 @@ body[data-style="liquid"] .preview-mon i {
     border-color: rgba(255, 255, 255, .72);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, .92), 0 0 0 1px rgba(15, 23, 42, .07), 0 8px 24px rgba(15, 23, 42, .06);
   }
-  body[data-style="liquid"] .group,
-  body[data-style="liquid"] .card,
-  body[data-style="liquid"] .tabs {
-    border-color: rgba(255, 255, 255, .82);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .96), 0 0 0 1px rgba(15, 23, 42, .08), 0 10px 28px rgba(15, 23, 42, .08);
+  body[data-style="liquid"]:not(.css-glass) :is(.group, .card, .tabs) {
+    background: linear-gradient(150deg, #ffffff42, #ffffff1a);
+    box-shadow: 0 8px 20px #22375a14, 0 1px 3px #22375a26;
   }
   body[data-style="glass"] .seg,
   body[data-style="glass"] .edges,
@@ -475,4 +482,28 @@ body[data-style="liquid"] .preview-mon i {
   .shell { padding: 16px; }
   .field, .field.with-btn { grid-template-columns: 1fr; gap: 6px; }
   .acct { flex-wrap: wrap; }
+}
+
+body.css-glass .liquid-bg { display: none; }
+body.css-glass {
+  background: radial-gradient(ellipse 440px 340px at var(--light-x, 25%) var(--light-y, 10%), #42bfff55, transparent),
+              linear-gradient(140deg, #509fff42, transparent 55%, #ae78ff66), var(--bg);
+  background-attachment: fixed;
+}
+.brand-mark { background: linear-gradient(145deg, #68d4ff, #526ae7 65%, #8955c4); }
+.brand-mark span { background: #101526; }
+.tabs button, .seg button, .edges button { cursor: pointer; min-height: 30px; }
+.seg button[aria-checked="true"], .tabs button[aria-selected="true"], .edges button[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 1px var(--line-strong), 0 2px 5px #0002;
+}
+body.css-glass :is(.group, .card, .tabs) {
+  background-image: linear-gradient(115deg, #ffffff12, transparent 45%, #99adff0d);
+  backdrop-filter: blur(10px) saturate(135%);
+}
+.acct:focus-within { background: var(--hover); }
+@media (max-width: 600px) {
+  .shell { padding: 16px; gap: 16px; }
+  .line:not(.toggle-line) { flex-wrap: wrap; gap: 8px; }
+  .line .seg { width: 100%; }
+  .line .seg button { flex: 1; }
 }

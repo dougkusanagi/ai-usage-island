@@ -6,9 +6,7 @@ const liquid = window.LiquidGlass && liquidCanvas
   ? window.LiquidGlass.createNotchRenderer({
     canvas: liquidCanvas,
     notchEl,
-    onFallback: () => {
-      if (document.body.dataset.style === 'liquid') document.body.dataset.style = 'glass';
-    },
+    onFallback: () => document.body.classList.toggle('css-glass', document.body.dataset.style === 'liquid'),
   })
   : null;
 const PROVIDERS = {
@@ -133,6 +131,10 @@ function windowRow(w) {
   const pace = pacePercent(w);
   const row = el('div', 'row');
   const bar = el('div', 'bar');
+  bar.setAttribute('role', 'meter');
+  bar.setAttribute('aria-label', w.label + ' · cota restante');
+  bar.setAttribute('aria-valuenow', r);
+  bar.setAttribute('aria-valuemax', 100);
   const fill = el('i');
   fill.style.width = `${r}%`; fill.style.background = color(r);
   bar.append(fill);
@@ -265,8 +267,8 @@ function updatePanel() {
     return t.length ? `${info.name}: ${hm(Math.max(...t))}` : null;
   }).filter(Boolean).join(' · ');
   const retry = data.retryAt && data.retryAt > Date.now() ? ` · nova tentativa às ${hm(data.retryAt)}` : '';
-  $('#updated').textContent = `Atualizado ${ageText(oldest)} · % restante${retry}`;
-  $('#updated').title = perProvider ? `Última consulta — ${perProvider}` : '';
+  $('#updated').textContent = `Atualizado ${ageText(oldest)}${retry}`;
+  $('#updated').title = [perProvider, retry.slice(3)].filter(Boolean).join(' · ');
   fit();
 }
 
@@ -298,25 +300,22 @@ function reportSize(w, h) {
 }
 function applySurfaceStyle(style) {
   const next = style === 'glass' || style === 'liquid' ? style : 'solid';
-  if (next === 'liquid') {
-    const ok = liquid ? liquid.setActive(true) : false;
-    document.body.dataset.style = ok ? 'liquid' : 'glass';
-    if (ok) liquid.renderNow();
-  } else {
-    liquid?.setActive(false);
-    document.body.dataset.style = next;
-  }
+  if (document.body.dataset.style === next) return;
+  document.body.dataset.style = next;
+  const active = next === 'liquid';
+  const ready = liquid?.setActive(active);
+  document.body.classList.toggle('css-glass', active && !ready);
 }
 function applyPrefs(p) {
   view = { resetFormat: p.resetFormat || '24h', coloredBars: p.coloredBars !== false };
   setThemeUI(p.theme);
-  render();
   edge = p.edge || 'top';
   document.body.dataset.edge = edge;
   document.body.dataset.locked = String(!!p.locked);
   liquid?.setEdge(edge);
   applySurfaceStyle(p.surfaceStyle);
-  fit();
+  liquid?.setDesktop(p.refractDesktop === true && p.surfaceStyle === 'liquid' && !document.body.classList.contains('css-glass'));
+  if (data) render(); else fit();
 }
 
 // Com o menu nativo aberto o notch fica expandido, mesmo com o mouse sobre o menu.

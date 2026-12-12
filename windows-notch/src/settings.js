@@ -11,22 +11,17 @@ let state = null, editing = false;
 const liquidBg = window.LiquidGlass && $('liquidBg')
   ? window.LiquidGlass.createSettingsRenderer({
     canvas: $('liquidBg'),
-    onFallback: () => {
-      if (document.body.dataset.style === 'liquid') document.body.dataset.style = 'glass';
-    },
+    onFallback: () => document.body.classList.toggle('css-glass', document.body.dataset.style === 'liquid'),
   })
   : null;
 
 function applySurfaceStyle(style) {
   const next = style === 'glass' || style === 'liquid' ? style : 'solid';
-  if (next === 'liquid') {
-    const ok = liquidBg ? liquidBg.setActive(true) : false;
-    document.body.dataset.style = ok ? 'liquid' : 'glass';
-    if (ok) liquidBg.renderNow();
-  } else {
-    if (liquidBg) liquidBg.setActive(false);
-    document.body.dataset.style = next;
-  }
+  if (document.body.dataset.style === next) return;
+  document.body.dataset.style = next;
+  const active = next === 'liquid';
+  const ready = liquidBg?.setActive(active);
+  document.body.classList.toggle('css-glass', active && !ready);
 }
 
 function el(tag, cls, text) {
@@ -102,10 +97,13 @@ function renderAjustes() {
   segmented($('theme'), 'Tema', [['light', 'Claro'], ['dark', 'Escuro'], ['system', 'Sistema']], p.theme, v => update({ theme: v }));
   segmented($('surfaceStyle'), 'Estilo', [['solid', 'Sólido'], ['glass', 'Vidro'], ['liquid', 'Liquid Glass']], surfaceStyle, v => update({ surfaceStyle: v }));
   segmented($('resetFormat'), 'Formato do reset', [['24h', '24 h'], ['12h', '12 h'], ['relative', 'Relativo']], p.resetFormat, v => update({ resetFormat: v }));
+  $('refractionRow').hidden = !p.canRefract || surfaceStyle !== 'liquid';
+  $('refractDesktop').checked = p.refractDesktop === true;
   $('coloredBars').checked = p.coloredBars;
   $('autoStart').checked = p.autoStart;
   if ($('appVersion') && state.version) $('appVersion').textContent = `v${state.version}`;
 }
+$('refractDesktop').addEventListener('change', e => update({ refractDesktop: e.target.checked }));
 $('coloredBars').addEventListener('change', e => update({ coloredBars: e.target.checked }));
 $('autoStart').addEventListener('change', e => update({ autoStart: e.target.checked }));
 

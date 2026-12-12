@@ -13,7 +13,7 @@
   // Shader Liquid Glass para o notch: SDF unificada (corpo + orelhas côncavas nas 4 bordas),
   // normal 3D de menisco, refração de Fresnel, dispersão cromática RGB sutil nas bordas curvas
   // e reflexo especular dinâmico ligado ao ponteiro e às transições.
-  const NOTCH_FRAG_SRC = `
+  const GLASS_FRAG_SRC = `
     precision highp float;
     varying vec2 v_uv;
 
@@ -70,193 +70,97 @@
       float ear = max(earBox, earCut);
 
       float shape = min(body, ear);
-      return max(shape, -p.y);
+      return shape;
     }
 
-    // Campo de iluminação ambiente suave refratado pelo vidro
-    vec3 envColor(vec2 uv, float dark) {
-      vec2 p1 = vec2(0.22, 0.18);
-      vec2 p2 = vec2(0.82, 0.25);
-      vec2 p3 = vec2(0.50, 0.88);
-      float g1 = exp(-dot(uv - p1, uv - p1) * 3.8);
-      float g2 = exp(-dot(uv - p2, uv - p2) * 3.4);
-      float g3 = exp(-dot(uv - p3, uv - p3) * 3.0);
+    // Both inputs have their origin at the top left. The Windows bitmap is BGRX.
+    uniform sampler2D u_scene;
+    uniform float u_live;
+    uniform float u_layer; // 0: notch, 1: wallpaper, 2: settings lens
+    uniform vec4 u_rect;
 
-      if (dark > 0.5) {
-        vec3 base = mix(vec3(0.055, 0.065, 0.095), vec3(0.032, 0.036, 0.055), uv.y);
-        base += vec3(0.18, 0.42, 0.68) * g1 * 0.34;
-        base += vec3(0.55, 0.32, 0.62) * g2 * 0.24;
-        base += vec3(0.22, 0.48, 0.56) * g3 * 0.18;
-        return base;
-      } else {
-        vec3 base = mix(vec3(0.97, 0.98, 1.00), vec3(0.91, 0.93, 0.97), uv.y);
-        base += vec3(0.10, 0.22, 0.38) * g1 * 0.14;
-        base += vec3(0.24, 0.14, 0.32) * g2 * 0.10;
-        base += vec3(0.08, 0.22, 0.28) * g3 * 0.08;
-        return clamp(base, 0.0, 1.0);
+    vec3 sampleScene(vec2 px) {
+      vec3 c = texture2D(u_scene, px / u_res).rgb;
+      return u_layer < 0.5 ? c.bgr : c;
+    }
+
+    float shape(vec2 px) {
+      if (u_layer > 1.5) {
+        vec2 q = abs(px - u_rect.xy) - u_rect.zw + u_radius;
+        return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - u_radius;
       }
+      float halfW, depth;
+      vec2 p = toCanonical(px, halfW, depth);
+      return sdNotch(p, halfW, depth, u_radius, u_ear);
     }
 
     void main() {
-      // Origem topo-esquerda em CSS px
-      vec2 px = vec2(v_uv.x * u_res.x, (1.0 - v_uv.y) * u_res.y);
-      float halfW, depth;
-      vec2 p = toCanonical(px, halfW, depth);
-
-      float sdf = sdNotch(p, halfW, depth, u_radius, u_ear);
-      float mask = 1.0 - smoothstep(-0.75, 0.75, sdf);
-      if (mask <= 0.001) {
-        gl_FragColor = vec4(0.0);
+      vec2 px = vec2(v_uv.x, 1.0 - v_uv.y) * u_res;
+      if (u_layer == 1.0) {
+        gl_FragColor = vec4(sampleScene(px), 1.0);
         return;
       }
 
-      // Gradiente 2D da SDF para normal de menisco 3D
-      float eps = 0.85;
-      float gx = sdNotch(p + vec2(eps, 0.0), halfW, depth, u_radius, u_ear)
-               - sdNotch(p - vec2(eps, 0.0), halfW, depth, u_radius, u_ear);
-      float gy = sdNotch(p + vec2(0.0, eps), halfW, depth, u_radius, u_ear)
-               - sdNotch(p - vec2(0.0, eps), halfW, depth, u_radius, u_ear);
-      vec2 grad = normalize(vec2(gx, gy) + 1e-5);
-
-      // Perfil curvo da borda do vidro líquido
-      float bevel = mix(8.5, 20.0, u_open);
-      float edgeT = clamp(1.0 + sdf / bevel, 0.0, 1.0);
-      // Evita borda especular falsa junto à aresta encostada na tela (p.y == 0)
-      float screenAttach = smoothstep(0.0, 2.5, p.y);
-      float curve = smoothstep(0.0, 1.0, edgeT);
-
-      vec3 N = normalize(vec3(grad * curve * 0.92, sqrt(max(0.06, 1.0 - curve * curve * 0.84))));
-      vec3 V = vec3(0.0, 0.0, 1.0);
-      float ndotv = max(dot(N, V), 0.0);
-
-      // Fresnel (Schlick)
-      float fresnel = pow(1.0 - ndotv, 2.8);
-
-      // Refração com dispersão cromática RGB sutil nas bordas curvas
-      vec2 uvTop = vec2(v_uv.x, 1.0 - v_uv.y);
-      vec2 refractDir = N.xy * (0.045 + 0.035 * u_open + 0.025 * u_pulse);
-      float disp = (0.014 + 0.012 * u_hover + 0.015 * u_pulse) * (0.35 + 0.65 * fresnel);
-
-      vec3 colR = envColor(uvTop + refractDir * (1.0 - disp), u_dark);
-      vec3 colG = envColor(uvTop + refractDir, u_dark);
-      vec3 colB = envColor(uvTop + refractDir * (1.0 + disp), u_dark);
-      vec3 refracted = vec3(colR.r, colG.g, colB.b);
-
-      // Filete prismático sutil concentrado no menisco externo
-      float rimBand = smoothstep(0.52, 0.98, edgeT) * (1.0 - smoothstep(0.96, 1.0, edgeT)) * screenAttach;
-      vec3 prism = vec3(
-        0.5 + 0.5 * sin(grad.x * 2.4 + 0.4 + u_pointer.x * 2.0),
-        0.5 + 0.5 * sin(grad.x * 2.4 + 2.4 + u_pointer.x * 2.0),
-        0.5 + 0.5 * sin(grad.x * 2.4 + 4.4 + u_pointer.x * 2.0)
-      );
-      float prismAmt = (u_dark > 0.5 ? 0.22 : 0.16) * (0.6 + 0.4 * u_hover + 0.35 * u_pulse);
-
-      // Reflexo especular dinâmico ligado ao ponteiro + luz zenital suave
-      vec2 ptrPos = mix(vec2(0.32, 0.22), u_pointer, 0.78);
-      vec3 L1 = normalize(vec3((ptrPos - uvTop) * 1.9, 0.68));
-      vec3 H1 = normalize(L1 + V);
-      float specTight = pow(max(dot(N, H1), 0.0), 42.0);
-      float specSoft = pow(max(dot(N, H1), 0.0), 8.0);
-
-      vec3 L2 = normalize(vec3(-0.35, -0.55, 0.75));
-      vec3 H2 = normalize(L2 + V);
-      float specZenith = pow(max(dot(N, H2), 0.0), 18.0);
-
-      // Brilho localizado suave sob o ponteiro
-      float ptrDist = length((uvTop - u_pointer) * vec2(u_res.x / max(u_res.y, 1.0), 1.0));
-      float ptrGlow = exp(-ptrDist * ptrDist * 5.2) * (0.25 + 0.75 * u_hover);
-
-      // Composição final calibrada para preservar contraste >= 4.5:1 no conteúdo
-      float rimFocus = mix(0.18, 1.0, edgeT);
-      vec3 glassCol;
-      float baseAlpha;
-      if (u_dark > 0.5) {
-        vec3 deep = vec3(0.032, 0.037, 0.054);
-        glassCol = mix(deep, refracted, 0.42 + 0.40 * fresnel);
-        glassCol += prism * rimBand * prismAmt;
-        glassCol += vec3(0.76, 0.86, 1.0) * (fresnel * 0.28 * screenAttach);
-        glassCol += vec3(0.92, 0.96, 1.0) * (specTight * (0.28 + 0.22 * u_hover) * rimFocus + specSoft * 0.04 * u_hover * rimFocus + specZenith * 0.08 * rimFocus);
-        glassCol += vec3(0.45, 0.72, 1.0) * (ptrGlow * 0.06 * rimFocus);
-        // Contorno especular fino de 1px na borda livre
-        float stroke = smoothstep(-1.5, -0.25, sdf) * screenAttach;
-        glassCol += mix(vec3(0.68, 0.80, 1.0), prism * 0.85 + 0.35, 0.35) * stroke * 0.44;
-        baseAlpha = mix(0.80, 0.92, clamp(fresnel * 0.7 + stroke * 0.5, 0.0, 1.0));
-      } else {
-        vec3 bright = vec3(0.955, 0.962, 0.980);
-        glassCol = mix(bright, refracted, 0.45 + 0.34 * fresnel);
-        glassCol += (prism - 0.35) * rimBand * prismAmt;
-        glassCol += vec3(1.0) * (fresnel * 0.32 * screenAttach + specTight * (0.36 + 0.18 * u_hover) * rimFocus + specZenith * 0.12 * rimFocus);
-        glassCol += vec3(0.88, 0.94, 1.0) * (ptrGlow * 0.05 * rimFocus);
-        // Borda dupla clara: destaque interno branco + linha externa suave para contraste sobre fundos claros
-        float innerRim = smoothstep(-2.4, -0.9, sdf) * (1.0 - smoothstep(-0.9, -0.1, sdf)) * screenAttach;
-        float outerStroke = smoothstep(-1.2, -0.1, sdf) * screenAttach;
-        glassCol += vec3(1.0) * innerRim * 0.45;
-        glassCol = mix(glassCol, vec3(0.62, 0.66, 0.74), outerStroke * 0.34);
-        baseAlpha = mix(0.80, 0.92, clamp(fresnel * 0.5 + outerStroke * 0.5, 0.0, 1.0));
+      float d = shape(px);
+      if (d > 0.7) discard;
+      float coverage = 1.0 - smoothstep(-0.7, 0.7, d);
+      vec2 dx = vec2(0.7, 0.0);
+      vec2 dy = dx.yx;
+      vec2 outward = normalize(vec2(shape(px+dx) - shape(px-dx),
+                                     shape(px+dy) - shape(px-dy)) + 0.00001);
+      // A convex rim joins a nearly flat centre. Compute the normal in screen
+      // space so the illumination stays fixed on every monitor edge.
+      float bevel = u_layer > 1.5 ? min(u_radius, 16.0) : mix(8.0, 21.0, u_open);
+      float t = clamp(1.0 + d / bevel, 0.0, 1.0);
+      float slope = t * t * 0.975;
+      vec3 normal = vec3(outward * slope, sqrt(1.0 - slope*slope));
+      vec3 ray = refract(vec3(0.0, 0.0, -1.0), normal, 1.0 / 1.48);
+      float thickness = bevel * (1.42 + u_pulse * 0.24);
+      vec2 offset = ray.xy * thickness / max(-ray.z, 0.2);
+      vec2 at = px + offset;
+      vec2 pointer = u_pointer * u_res;
+      float proximity = 1.0 - smoothstep(0.0, 175.0, distance(pointer, px));
+      float glint = proximity * u_hover;
+      float edge = smoothstep(0.1, 0.95, t);
+      vec3 tint = mix(vec3(0.985,0.991,1.0), vec3(0.043,0.055,0.084), u_dark);
+      vec3 col = tint;
+      float alpha = mix(0.61, 0.74, u_open) - 0.26*edge;
+      if (u_live > 0.5) {
+        // Diffuse the centre for readability, retaining sharp, slightly split
+        // reflections along the meniscus. All distances are in CSS pixels.
+        float diffusion = u_layer > 1.5 ? 6.0 : mix(4.0, 14.0, u_open);
+        vec2 split = offset * 0.028;
+        vec3 center = vec3(sampleScene(at+split).r, sampleScene(at).g, sampleScene(at-split).b);
+        vec3 soft = vec3(0.0);
+        // A spiral avoids repeated ghost images on high-contrast backgrounds.
+        vec2 radial = vec2(mix(diffusion, 0.6, edge), 0.0);
+        for (int i = 0; i < 12; i++) {
+          soft += sampleScene(at + radial * sqrt((float(i)+0.5)/12.0));
+          radial = mat2(-0.73737, 0.67549, -0.67549, -0.73737) * radial;
+        }
+        col = mix(soft / 12.0, center, 0.065 + 0.82*edge);
+        float luma = dot(col, vec3(0.2126,0.7152,0.0722));
+        col = mix(vec3(luma), col, 1.22);
+        float contrast = mix(1.0 - luma, luma, u_dark);
+        float wash = mix(0.18, 0.69, smoothstep(0.08, 0.96, contrast));
+        if (u_layer < 0.5) wash = max(wash, 0.42 + u_open * 0.05);
+        col = mix(col, tint, mix(wash, 0.055, edge));
+        alpha = 1.0;
       }
 
-      gl_FragColor = vec4(clamp(glassCol, 0.0, 1.0), baseAlpha * mask);
-    }
-  `;
-
-  // Shader Liquid Glass sutil para o fundo da janela de Configurações
-  const SETTINGS_FRAG_SRC = `
-    precision highp float;
-    varying vec2 v_uv;
-
-    uniform vec2 u_res;
-    uniform float u_dark;
-    uniform vec2 u_pointer;
-    uniform float u_hover;
-
-    void main() {
-      vec2 uv = vec2(v_uv.x, 1.0 - v_uv.y);
-      float aspect = u_res.x / max(u_res.y, 1.0);
-
-      // Lentes líquidas suaves e cáusticas muito discretas
-      vec2 p = (uv - 0.5) * vec2(aspect, 1.0);
-      vec2 ptr = (u_pointer - 0.5) * vec2(aspect, 1.0);
-
-      float w1 = sin(p.x * 3.1 + p.y * 2.2) * cos(p.y * 2.6 - p.x * 1.7);
-      float w2 = sin(length(p - vec2(-0.35, -0.25)) * 5.2) * 0.5 + 0.5;
-      float ptrDist = length(p - ptr);
-      float ptrSpec = exp(-ptrDist * ptrDist * 3.2) * (0.35 + 0.65 * u_hover);
-
-      // Fresnel sutil próximo às bordas da janela
-      vec2 edgeD = min(uv, 1.0 - uv);
-      float borderDist = min(edgeD.x * aspect, edgeD.y);
-      float edgeFresnel = pow(clamp(1.0 - borderDist * 4.5, 0.0, 1.0), 2.4);
-
-      // Dispersão cromática bem sutil nas bordas
-      vec3 prism = vec3(
-        0.5 + 0.5 * sin(uv.x * 5.0 + 0.3 + u_pointer.x),
-        0.5 + 0.5 * sin(uv.x * 5.0 + 2.3 + u_pointer.x),
-        0.5 + 0.5 * sin(uv.x * 5.0 + 4.3 + u_pointer.x)
-      );
-
-      vec3 col;
-      if (u_dark > 0.5) {
-        vec3 base = mix(vec3(0.036, 0.042, 0.062), vec3(0.028, 0.030, 0.044), uv.y);
-        col = base;
-        col += vec3(0.06, 0.16, 0.30) * exp(-dot(uv - vec2(0.18, 0.12), uv - vec2(0.18, 0.12)) * 3.5);
-        col += vec3(0.18, 0.09, 0.26) * exp(-dot(uv - vec2(0.84, 0.22), uv - vec2(0.84, 0.22)) * 3.2);
-        col += vec3(0.05, 0.16, 0.20) * exp(-dot(uv - vec2(0.55, 0.88), uv - vec2(0.55, 0.88)) * 3.0);
-        col += vec3(0.025, 0.038, 0.055) * (w1 * 0.5 + 0.5) * 0.55;
-        col += vec3(0.14, 0.26, 0.42) * ptrSpec * 0.22;
-        col += mix(vec3(0.24, 0.38, 0.56), prism * 0.42, 0.45) * edgeFresnel * 0.28;
-      } else {
-        vec3 base = mix(vec3(0.935, 0.948, 0.975), vec3(0.915, 0.925, 0.955), uv.y);
-        col = base;
-        col += vec3(0.03, 0.07, 0.14) * (1.0 - exp(-dot(uv - vec2(0.20, 0.14), uv - vec2(0.20, 0.14)) * 2.0)) * -0.10;
-        col += vec3(0.45, 0.72, 1.0) * exp(-dot(uv - vec2(0.18, 0.12), uv - vec2(0.18, 0.12)) * 3.4) * 0.14;
-        col += vec3(0.76, 0.56, 0.96) * exp(-dot(uv - vec2(0.84, 0.24), uv - vec2(0.84, 0.24)) * 3.2) * 0.12;
-        col += vec3(0.95, 0.76, 0.58) * exp(-dot(uv - vec2(0.52, 0.88), uv - vec2(0.52, 0.88)) * 3.2) * 0.10;
-        col += vec3(0.02) * (w1 * 0.5 + 0.5) * w2;
-        col += vec3(1.0) * ptrSpec * 0.18;
-        col += mix(vec3(1.0), prism * 0.45 + 0.55, 0.35) * edgeFresnel * 0.24;
-      }
-
-      gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+      // Twin grazing reflections, an inner shadow and a moving point light.
+      vec2 key = normalize(vec2(-0.59,-0.81) + (u_pointer - 0.5) * 0.75 * u_hover);
+      float incidence = dot(outward, key);
+      float streak = pow(abs(incidence), 4.0);
+      float line = 1.0 - smoothstep(0.0, 1.35, abs(d+0.72));
+      float arc = exp(-pow(abs(d + 2.8) / 1.9, 2.0));
+      float fresnel = pow(1.0 - normal.z, 3.0);
+      float spec = line * (0.29 + 0.61*streak) + arc * (0.05 + 0.21*streak)
+                 + glint * (0.06 + 0.47*edge) + fresnel * 0.25;
+      col *= 1.0 - 0.22*edge*(1.0-streak) - 0.25*smoothstep(-0.85,0.0,d);
+      col = mix(col, vec3(1.0), clamp(spec,0.0,1.0));
+      col += vec3(0.04,0.07,0.10) * (glint + 0.45*u_pulse);
+      gl_FragColor = vec4(clamp(col,0.0,1.0), coverage * max(alpha, spec));
     }
   `;
 
@@ -268,6 +172,7 @@
     gl.shaderSource(sh, src);
     gl.compileShader(sh);
     if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+      console.warn(gl.getShaderInfoLog(sh));
       gl.deleteShader(sh);
       return null;
     }
@@ -305,12 +210,70 @@
     return buf;
   }
 
-  function prefersReducedMotion() {
-    return window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const motion = matchMedia('(prefers-reduced-motion: reduce)');
+  const light = matchMedia('(prefers-color-scheme: light)');
+  const prefersReducedMotion = () => motion.matches;
+  const isDarkScheme = () => !light.matches;
+
+  // Sem WebGL, a luz acompanha o ponteiro em um gradiente CSS.
+  let pending = null;
+  window.addEventListener('pointermove', event => {
+    if (!document.body.classList.contains('css-glass') || motion.matches || pending) return;
+    const host = document.getElementById('notch') || document.body;
+    if (host !== document.body && !host.contains(event.target)) return;
+    pending = requestAnimationFrame(() => {
+      pending = null;
+      const rect = host.getBoundingClientRect();
+      host.style.setProperty('--light-x', (event.clientX - rect.left) + 'px');
+      host.style.setProperty('--light-y', event.clientY - (host === document.body ? 0 : rect.top) + 'px');
+    });
+  }, { passive: true });
+
+  function bindScene(gl) {
+    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+    for (const axis of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, axis, gl.CLAMP_TO_EDGE);
+    for (const filter of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, filter, gl.LINEAR);
+    clearScene(gl);
   }
 
-  function isDarkScheme() {
-    return !(window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches);
+  function clearScene(gl) {
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  }
+
+  // No screen access in Settings. Draw a static backdrop once per theme/size.
+  function wallpaper(w, h, dark) {
+    const sheet = document.createElement('canvas');
+    sheet.width = w;
+    sheet.height = h;
+    const ctx = sheet.getContext('2d');
+    ctx.scale(w, h);
+    function fill(colors, start, end) {
+      const gradient = ctx.createLinearGradient(0, start, 0.85, end);
+      colors.forEach((color, i) => gradient.addColorStop(i / (colors.length - 1), color));
+      ctx.fillStyle = gradient;
+      ctx.fill();
+    }
+    ctx.rect(0, 0, 1, 1);
+    fill(dark ? ['#101627','#243856','#413654'] : ['#e7effb','#b6daf7','#d3c9ee'], 0, 1);
+    const waves = [
+      [0.76, 0.28, 0.42, 0.05, ['#144568','#147799','#265db3','#30345f'], ['#8dd7f8','#a8e9ff','#79baff','#b0abed']],
+      [0.41, 0.92, 0.14, 0.24, ['#122144','#172a6c','#504b9d','#67508f'], ['#b4d5fa','#8ab0f7','#afaff7','#edcff3']],
+      [0.91, 0.38, 1.14, 0.54, ['#0c162b','#23375c','#543461','#703d54'], ['#e8effc','#bcd2fd','#edcef0','#ffd7c2']],
+      [0.79, 1.08, 0.63, 0.92, ['#0c1426','#15233f','#191831'], ['#c4dcfa','#e3e9fc', '#f3ebfe']],
+    ];
+    for (const [a,b,c,d,night,day] of waves) {
+      ctx.beginPath();
+      ctx.moveTo(0,a);
+      ctx.bezierCurveTo(0.28,b,0.67,c,1,d);
+      ctx.lineTo(1,1);
+      ctx.lineTo(0,1);
+      ctx.closePath();
+      fill(dark ? night : day, a, d);
+      ctx.strokeStyle = dark ? '#b3faff45' : '#ffffffa0';
+      ctx.lineWidth = 0.002;
+      ctx.stroke();
+    }
+    return sheet;
   }
 
   function initGL(canvas, fragSrc, premultipliedAlpha) {
@@ -321,6 +284,7 @@
     if (!prog) return null;
     gl.useProgram(prog);
     setupQuad(gl, prog);
+    bindScene(gl);
     return { gl, prog };
   }
 
@@ -342,7 +306,58 @@
     let lastW = 0;
     let lastH = 0;
 
+    let requested = false;
+    let live = false;
+    let pollTimer, reading = false, lastRead = 0;
+    let generation = 0;
+
+    function setDesktop(on) {
+      if (requested === on) return;
+      requested = on;
+      generation++;
+      clearTimeout(pollTimer);
+      if (on) {
+        poll(generation);
+      } else {
+        window.notch.backdrop(null).catch(() => {});
+        if (gl && live) clearScene(gl);
+        live = false;
+        delete canvas.dataset.live;
+        scheduleRender();
+      }
+    }
+
+    async function poll(epoch) {
+      if (!requested || epoch !== generation) return;
+      reading = true;
+      lastRead = performance.now();
+      const { width, height } = canvas.getBoundingClientRect();
+      let frame;
+      try {
+        if (width > 0 && height > 0) frame = await window.notch.backdrop({ width, height });
+      } catch { /* Window closed or sampler unavailable. */ }
+      if (epoch !== generation) return;
+      reading = false;
+      if (frame?.pixels) {
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, frame.width, frame.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, frame.pixels);
+        live = true;
+        canvas.dataset.live = 'true';
+        scheduleRender();
+      } else if (!frame && live) {
+        clearScene(gl);
+        live = false;
+        delete canvas.dataset.live;
+        scheduleRender();
+      }
+      // Never queue a second read. Static scenes need neither IPC pixels nor GPU draws.
+      let delay = frame?.same ? (targetOpen ? 220 : 420) : (targetOpen ? 85 : 110);
+      if (performance.now() < transitionUntil) delay = 48;
+      if (!frame) delay = 2000;
+      pollTimer = setTimeout(() => poll(epoch), delay);
+    }
+
     function triggerFallback() {
+      setDesktop(false);
       failed = true;
       active = false;
       stopLoop();
@@ -352,7 +367,7 @@
     function ensureGL() {
       if (failed) return false;
       if (gl) return true;
-      const res = initGL(canvas, NOTCH_FRAG_SRC, false);
+      const res = initGL(canvas, GLASS_FRAG_SRC, false);
       if (!res) {
         triggerFallback();
         return false;
@@ -361,6 +376,7 @@
       prog = res.prog;
       uniforms = {
         res: gl.getUniformLocation(prog, 'u_res'),
+        live: gl.getUniformLocation(prog, 'u_live'),
         box: gl.getUniformLocation(prog, 'u_box'),
         radius: gl.getUniformLocation(prog, 'u_radius'),
         edge: gl.getUniformLocation(prog, 'u_edge'),
@@ -419,10 +435,10 @@
       const pulse = !reduced && now < transitionUntil ? Math.sin(Math.min(1, (transitionUntil - now) / 480) * Math.PI) : 0;
 
       gl.viewport(0, 0, pixW, pixH);
-      gl.clearColor(0, 0, 0, 0);
-      gl.clear(gl.COLOR_BUFFER_BIT);
+
       gl.useProgram(prog);
       gl.uniform2f(uniforms.res, cssW, cssH);
+      gl.uniform1f(uniforms.live, live ? 1 : 0);
       gl.uniform2f(uniforms.box, boxW, boxH);
       gl.uniform1f(uniforms.radius, radius);
       gl.uniform1f(uniforms.edge, EDGE_INDEX[edge] ?? 0);
@@ -463,6 +479,7 @@
 
     function onPointerMove(e) {
       if (!active || failed) return;
+      if (motion.matches) return;
       const r = canvas.getBoundingClientRect();
       if (r.width <= 0 || r.height <= 0) return;
       targetPointer.x = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
@@ -481,19 +498,22 @@
     notchEl.addEventListener('pointermove', onPointerMove, { passive: true });
     notchEl.addEventListener('pointerleave', onPointerLeave, { passive: true });
 
-    const mqScheme = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)');
-    if (mqScheme) {
-      const onThemeChange = () => scheduleRender();
-      if (mqScheme.addEventListener) mqScheme.addEventListener('change', onThemeChange);
-      else mqScheme.addListener(onThemeChange);
-    }
+    light.addEventListener('change', scheduleRender);
 
     if (typeof ResizeObserver !== 'undefined') {
-      new ResizeObserver(() => scheduleRender()).observe(notchEl);
+      new ResizeObserver(() => {
+        scheduleRender();
+        if (requested && !reading && performance.now() - lastRead >= 45) {
+          clearTimeout(pollTimer);
+          poll(generation);
+        }
+      }).observe(notchEl);
     }
 
     return {
+      setDesktop,
       setActive(on) {
+        if (!on) setDesktop(false);
         if (on && failed) {
           if (typeof onFallback === 'function') onFallback();
           return false;
@@ -520,7 +540,7 @@
         triggerTransition(520);
       },
       notifyResize() {
-        triggerTransition(480);
+        scheduleRender();
       },
       renderNow() {
         scheduleRender();
@@ -529,6 +549,7 @@
   }
 
   function createSettingsRenderer({ canvas, onFallback }) {
+    let textureKey = '';
     let active = false;
     let failed = false;
     let gl = null;
@@ -552,7 +573,7 @@
     function ensureGL() {
       if (failed) return false;
       if (gl) return true;
-      const res = initGL(canvas, SETTINGS_FRAG_SRC, true);
+      const res = initGL(canvas, GLASS_FRAG_SRC, false);
       if (!res) {
         triggerFallback();
         return false;
@@ -560,11 +581,16 @@
       gl = res.gl;
       prog = res.prog;
       uniforms = {
+        layer: gl.getUniformLocation(prog, 'u_layer'),
+        rect: gl.getUniformLocation(prog, 'u_rect'),
+        radius: gl.getUniformLocation(prog, 'u_radius'),
         res: gl.getUniformLocation(prog, 'u_res'),
         dark: gl.getUniformLocation(prog, 'u_dark'),
         pointer: gl.getUniformLocation(prog, 'u_pointer'),
         hover: gl.getUniformLocation(prog, 'u_hover'),
       };
+      gl.uniform1f(gl.getUniformLocation(prog, 'u_live'), 1);
+      gl.uniform1f(gl.getUniformLocation(prog, 'u_open'), 1);
       canvas.addEventListener('webglcontextlost', e => {
         e.preventDefault();
         triggerFallback();
@@ -591,7 +617,7 @@
 
       const cssW = Math.max(1, window.innerWidth);
       const cssH = Math.max(1, window.innerHeight);
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      const dpr = Math.min(1, 1080 / Math.max(cssW, cssH));
       const pixW = Math.max(1, Math.round(cssW * dpr));
       const pixH = Math.max(1, Math.round(cssH * dpr));
       if (pixW !== lastW || pixH !== lastH) {
@@ -601,13 +627,38 @@
         lastH = pixH;
       }
 
+      const key = [pixW, pixH, isDarkScheme()].join(':');
+      if (textureKey !== key) {
+        const scene = wallpaper(pixW, pixH, isDarkScheme());
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, scene);
+        textureKey = key;
+      }
       gl.viewport(0, 0, pixW, pixH);
       gl.useProgram(prog);
       gl.uniform2f(uniforms.res, cssW, cssH);
       gl.uniform1f(uniforms.dark, isDarkScheme() ? 1.0 : 0.0);
       gl.uniform2f(uniforms.pointer, currPointer.x, currPointer.y);
       gl.uniform1f(uniforms.hover, currHover);
+      gl.uniform1f(uniforms.layer, 1);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+      // Clip each pass to a visible lens. The HTML foreground never enters the texture.
+      gl.enable(gl.SCISSOR_TEST);
+      gl.enable(gl.BLEND);
+      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.uniform1f(uniforms.layer, 2);
+      const sx = pixW / canvas.clientWidth, sy = pixH / canvas.clientHeight;
+      gl.uniform2f(uniforms.res, canvas.clientWidth, canvas.clientHeight);
+      for (const node of document.querySelectorAll('.tabs, .group, .card')) {
+        const r = node.getBoundingClientRect();
+        if (!r.width || r.bottom < 0 || r.top > cssH) continue;
+        gl.scissor(Math.floor(r.left*sx), Math.floor(pixH-r.bottom*sy), Math.ceil(r.width*sx)+1, Math.ceil(r.height*sy)+1);
+        gl.uniform4f(uniforms.rect, r.left+r.width/2, r.top+r.height/2, r.width/2, r.height/2);
+        gl.uniform1f(uniforms.radius, Math.min(r.height/2, parseFloat(getComputedStyle(node).borderTopLeftRadius) || 16));
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      }
+      gl.disable(gl.BLEND);
+      gl.disable(gl.SCISSOR_TEST);
 
       const moving = !reduced && (
         Math.abs(targetPointer.x - currPointer.x) > 0.0015 ||
@@ -623,7 +674,7 @@
     }
 
     window.addEventListener('pointermove', e => {
-      if (!active || failed) return;
+      if (!active || failed || motion.matches) return;
       targetPointer.x = Math.max(0, Math.min(1, e.clientX / Math.max(1, window.innerWidth)));
       targetPointer.y = Math.max(0, Math.min(1, e.clientY / Math.max(1, window.innerHeight)));
       targetHover = 1;
@@ -634,14 +685,14 @@
       targetHover = 0;
       scheduleRender();
     }, { passive: true });
+    window.addEventListener('scroll', scheduleRender, { passive: true });
+    new ResizeObserver(scheduleRender).observe(document.body);
+    new MutationObserver(scheduleRender).observe(document.querySelector('.shell'), {
+      subtree: true, childList: true, attributes: true, attributeFilter: ['hidden', 'class'],
+    });
     window.addEventListener('resize', () => scheduleRender(), { passive: true });
 
-    const mqScheme = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)');
-    if (mqScheme) {
-      const onThemeChange = () => scheduleRender();
-      if (mqScheme.addEventListener) mqScheme.addEventListener('change', onThemeChange);
-      else mqScheme.addListener(onThemeChange);
-    }
+    light.addEventListener('change', scheduleRender);
 
     return {
       setActive(on) {

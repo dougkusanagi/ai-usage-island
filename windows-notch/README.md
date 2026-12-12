@@ -2,6 +2,8 @@
 
 Indicador pequeno no topo central da tela, no estilo do notch do MacBook. Fechado, mostra o restante da janela de 5 horas do Claude e do Codex. Ao passar o mouse, abre e mostra as janelas de 5 horas e semanal, o horário de renovação, o seletor de tema (Claro, Escuro, Sistema), o botão Atualizar e o menu (Iniciar com o Windows, Sair).
 
+![Painel de cotas e ajustes no tema claro](../.github/preview.png)
+
 Com mais de uma conta do mesmo serviço, o notch fechado mostra um anel por conta com as iniciais do perfil no centro, sem o percentual, e o painel agrupa as contas por serviço. Com uma conta só, as iniciais não aparecem e o percentual fica ao lado do anel.
 
 O botão de engrenagem no rodapé do painel (ou **Configurações…** no menu ⋯, no botão direito do notch e na bandeja) abre a tela de configuração, onde cada monitor tem sua caixa "Mostrar o notch aqui" (sem nenhuma marcada o notch fica oculto; clicar no ícone da bandeja o traz de volta) e sua própria borda: topo, base, esquerda ou direita. Base e laterais ficam acima da barra de tarefas. Arraste o notch ao longo da borda para tirá-lo de cima de outra informação; o limite considera o painel aberto, para não vazar para outro monitor. Duplo clique ou **Centralizar no monitor** volta ao centro. **Fixar posição** bloqueia o arrasto. Na seção **Contas** da mesma tela você edita o nome e as iniciais de cada conta, oculta, reordena e remove contas (as encontradas sozinhas podem ser restauradas) e adiciona outras pastas de login do Claude e do Codex. **Copiar login** copia o comando que entra na conta usando a pasta dela (por exemplo, `CLAUDE_CONFIG_DIR="$HOME"/.claude-trabalho claude`); cole no terminal.
@@ -10,6 +12,10 @@ Em **Configurações e contas…** (⋯, botão direito ou bandeja) ficam três 
 pm`), uma mensagem curta quando a janela de 5 horas fica livre. O texto vai pela entrada padrão. O app precisa estar aberto.
 
 Fora do notch, a janela é transparente e deixa os cliques passarem.
+
+Em **Ajustes → Aparência → Estilo**, escolha Sólido, Vidro ou Liquid Glass. No Windows 10 (2004 ou posterior) e no Windows 11, habilite **Refratar o fundo do Windows** para curvar o que aparece atrás do notch. A opção vem desligada. Requer WebGL e o auxiliar local `Backdrop.exe`, compilado pelos scripts no Windows com o compilador do .NET Framework. O auxiliar lê só o retângulo da ilha em cada monitor selecionado, reduz a resolução e passa os pixels em memória ao app. Não salva nem transmite imagens pela rede. A frequência se adapta às mudanças no fundo. Para evitar realimentação, o notch pode desaparecer de prints e compartilhamentos de tela. Desligue a opção para voltar a incluí-lo.
+
+A janela de ajustes refrata seu próprio fundo. Sem WebGL, o app usa transparência e reflexos em CSS. A preferência do sistema para reduzir movimento desativa o acompanhamento do ponteiro.
 
 ## Dados
 
@@ -31,16 +37,17 @@ bun run start   # dados reais
 bun run demo        # dados simulados, 1 conta de cada
 bun run demo:multi  # dados simulados, 2 contas de cada
 bun test
+bun run test:glass  # Windows, sessão gráfica local, sem outras janelas sobre o padrão de teste
 ```
 
 ## Instalar
 
 ```powershell
 bun install
-bun run dist   # gera out\AI Quota Notch Setup 0.1.0.exe (NSIS, por usuário, sem admin)
+bun run dist   # gera out\AI Quota Notch Setup <versão>.exe (NSIS, por usuário, sem admin)
 ```
 
-O instalador também pode ser gerado no Linux (precisa de acesso à internet na primeira vez). O app não é assinado, então o SmartScreen avisa na primeira execução. O ícone na bandeja é o plano B se o notch ficar escondido: clique atualiza, botão direito abre o menu (Atualizar, Iniciar com o Windows, Sair). `bun run icon` regenera `assets/icon.*` (precisa do `uv`).
+Para incluir a refração da área de trabalho, gere o instalador no Windows. O app não é assinado, então o SmartScreen avisa na primeira execução. O ícone na bandeja é o plano B se o notch ficar escondido: clique atualiza, botão direito abre o menu (Atualizar, Iniciar com o Windows, Sair). `bun run icon` regenera `assets/icon.*` (precisa do `uv`).
 
 Preferências e contas (sem credenciais) ficam em `%APPDATA%\ai-quota-notch\prefs.json`.
 

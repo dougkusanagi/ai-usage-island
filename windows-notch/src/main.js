@@ -11,6 +11,8 @@ const { isSide, displayKey, offsetKey, selectedDisplays, edgeFor, offsetFor } = 
 const { cliNameFor, cliInstalled, installCli } = require('./cli-install');
 const { SURFACE_STYLES, DEFAULT_SURFACE_STYLE, normalizeSurfaceStyle } = require('./surface');
 
+const { supported, readBackdrop, stopBackdrop } = require('./backdrop');
+const canRefract = supported(app.isPackaged);
 const LINUX = process.platform === 'linux';
 // Wayland nativo no Linux; a extensão ai-notch-helper posiciona a janela e a tira do dock.
 // X11 não serve: nesta máquina o processo da GPU morre (exit 139) e nada é desenhado.
@@ -46,7 +48,7 @@ let tray, timer, settingsWin, last = null;
 const prefsFile = () => path.join(app.getPath('userData'), 'prefs.json');
 // displays: null = só o principal; [] = oculto. edges: posição por monitor (padrão: edge).
 // accounts: null = ainda não criadas (são geradas a partir dos perfis detectados na primeira execução).
-const DEFAULTS = { theme: 'system', surfaceStyle: DEFAULT_SURFACE_STYLE, displays: null, edge: 'top', edges: {}, locked: false, offsets: {},
+const DEFAULTS = { refractDesktop: false, theme: 'system', surfaceStyle: DEFAULT_SURFACE_STYLE, displays: null, edge: 'top', edges: {}, locked: false, offsets: {},
   accounts: null, resetFormat: '24h', coloredBars: true, resetAttempts: {} };
 const RESET_FORMATS = ['24h', '12h', 'relative'];
 let prefsCache = null;
@@ -73,7 +75,7 @@ const edgeOf = displayOrId => {
   return d ? edgeFor(d, loadPrefs(), EDGES) : loadPrefs().edge;
 };
 // O renderer de cada janela recebe a posição do próprio monitor.
-const viewPrefs = id => ({ ...loadPrefs(), edge: edgeOf(id) });
+const viewPrefs = id => ({ ...loadPrefs(), refractDesktop: canRefract && loadPrefs().refractDesktop === true, edge: edgeOf(id) });
 
 // Monitores marcados. Nenhum marcado = notch oculto. Se os marcados sumirem (cabo
 // removido), volta para o principal em vez de sumir sem explicação.
@@ -101,6 +103,7 @@ function place(win, display, offsets = loadPrefs().offsets) {
     left: { x: wa.x, y: cy }, right: { x: wa.x + wa.width - w, y: cy },
   }[edge];
   win.setBounds({ ...pos, width: w, height: h });
+  win.layoutEdge = edge;
   win.layoutBounds = { id: display.id, ...pos, width: w, height: h };
   publishLayout();
 }
@@ -125,6 +128,7 @@ function publishLayout() {
 
 function createWindow(display) {
   const win = new BrowserWindow({
+    icon: path.join(__dirname, '..', 'assets', LINUX ? 'icon.png' : 'icon.ico'),
     width: W, height: H, frame: false, transparent: true, resizable: LINUX, // Linux: a janela muda de tamanho com o notch
     movable: false,
     title: titleFor(display.id), skipTaskbar: true, alwaysOnTop: true, hasShadow: false, show: false, backgroundColor: '#00000000',
@@ -137,7 +141,7 @@ function createWindow(display) {
   place(win, display);
   win.loadFile(path.join(__dirname, 'index.html'));
   win.once('ready-to-show', () => { win.showInactive(); if (last) win.webContents.send('usage', view()); });
-  win.on('closed', () => { if (wins.get(display.id) === win) wins.delete(display.id); publishLayout(); });
+  win.on('closed', () => { stopBackdrop(win); if (wins.get(display.id) === win) wins.delete(display.id); publishLayout(); });
   wins.set(display.id, win);
 }
 
@@ -267,6 +271,13 @@ function tick() {
 function setPref(patch) {
   const hidden = !wins.size;
   savePrefs({ ...loadPrefs(), ...patch });
+  if (loadPrefs().surfaceStyle !== 'liquid' || !loadPrefs().refractDesktop) {
+    for (const w of wins.values()) stopBackdrop(w);
+  }
+  if (Object.keys(patch).every(key => ['surfaceStyle', 'refractDesktop', 'resetFormat', 'coloredBars'].includes(key))) {
+    for (const [id, w] of wins) w.webContents.send('prefs', viewPrefs(id));
+    return;
+  }
   syncWindows();
   updateTrayMenu();
   if (hidden && wins.size) refresh();
@@ -313,7 +324,7 @@ function settingsState() {
   return {
     ...monitorsState(),
     version: app.getVersion(),
-    prefs: { theme: p.theme, surfaceStyle: p.surfaceStyle, resetFormat: p.resetFormat, coloredBars: p.coloredBars, autoStart: startsWithSystem() },
+    prefs: { linux: LINUX, canRefract, refractDesktop: p.refractDesktop === true, theme: p.theme, surfaceStyle: p.surfaceStyle, resetFormat: p.resetFormat, coloredBars: p.coloredBars, autoStart: startsWithSystem() },
     accounts: p.accounts ?? [],
     defaults: { prompt: accountsLib.DEFAULT_RESET_PROMPT, dirs: accountsLib.DEFAULT_DIR, palette: accountsLib.PALETTE },
   };
@@ -333,6 +344,7 @@ function monitorsState() {
 function applySetting(s) {
   const prefs = loadPrefs();
   if (typeof s.locked === 'boolean') return setPref({ locked: s.locked });
+  if (canRefract && typeof s.refractDesktop === 'boolean') return setPref({ refractDesktop: s.refractDesktop });
   if (s.theme) return applyTheme(s.theme);
   if (SURFACE_STYLES.includes(s.surfaceStyle)) return setPref({ surfaceStyle: s.surfaceStyle });
   if (RESET_FORMATS.includes(s.resetFormat)) return setPref({ resetFormat: s.resetFormat });
@@ -358,6 +370,7 @@ function applySetting(s) {
 function openSettings(tab = 'ajustes') {
   if (settingsWin && !settingsWin.isDestroyed()) { settingsWin.show(); settingsWin.focus(); settingsWin.webContents.send('tab', tab); return; }
   settingsWin = new BrowserWindow({
+    icon: path.join(__dirname, '..', 'assets', LINUX ? 'icon.png' : 'icon.ico'),
     width: 720, height: 700, minWidth: 500, minHeight: 460, title: 'AI Quota Notch · Configurações', skipTaskbar: false,
     autoHideMenuBar: true, backgroundColor: nativeTheme.shouldUseDarkColors ? '#09090b' : '#f5f5f7',
     webPreferences: { preload: path.join(__dirname, 'settings-preload.js'), contextIsolation: true, sandbox: true },
@@ -441,6 +454,15 @@ async function start() {
   ipcMain.on('open-settings', openSettings);
   // Ao abrir o painel, atualiza só os serviços com dado mais velho que STALE_MS.
   ipcMain.on('opened', () => refresh({ only: Object.keys(POLICY).filter(p => isStale(sched[p], Date.now())) }));
+  ipcMain.handle('backdrop', (e, size) => {
+    const win = winOf(e);
+    if (!win || wins.get(win.displayId) !== win || e.senderFrame !== e.sender.mainFrame) return null;
+    if (!size || !canRefract || loadPrefs().surfaceStyle !== 'liquid' || loadPrefs().refractDesktop !== true) {
+      stopBackdrop(win);
+      return null;
+    }
+    return readBackdrop(win, app.isPackaged, win.layoutEdge, size);
+  });
   ipcMain.handle('prefs', e => viewPrefs(winOf(e)?.displayId));
   ipcMain.handle('redeem-reset-credit', async (_e, { accountId, grantId } = {}) => {
     const acc = (loadPrefs().accounts ?? []).find(a => a.id === accountId && a.provider === 'claude');

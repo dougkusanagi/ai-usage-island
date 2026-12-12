@@ -6,15 +6,16 @@
   "main": "src/main.js",
   "type": "commonjs",
   "scripts": {
-    "start": "electron .",
+    "start": "bun scripts/build-backdrop.cjs && electron .",
     "start:linux": "electron . --ozone-platform-hint=auto",
-    "demo": "electron . --demo",
-    "demo:multi": "electron . --demo=2",
+    "demo": "bun scripts/build-backdrop.cjs && electron . --demo",
+    "demo:multi": "bun scripts/build-backdrop.cjs && electron . --demo=2",
     "test": "bun test",
-    "dist": "electron-builder --win --x64",
+    "dist": "bun scripts/build-backdrop.cjs && electron-builder --win --x64",
     "icon": "uv run --with pillow scripts/make-icon.py",
     "dist:linux": "electron-builder --linux AppImage --x64",
-    "desktop:update": "bun scripts/update.mjs"
+    "desktop:update": "bun scripts/update.mjs",
+    "test:glass": "bun scripts/build-backdrop.cjs && electron scripts/glass-smoke.cjs"
   },
   "trustedDependencies": [
     "electron"
@@ -43,7 +44,13 @@
           ]
         }
       ],
-      "icon": "assets/icon.ico"
+      "icon": "assets/icon.ico",
+      "extraResources": [
+        {
+          "from": "build/Backdrop.exe",
+          "to": "Backdrop.exe"
+        }
+      ]
     },
     "nsis": {
       "oneClick": true,

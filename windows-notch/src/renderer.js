@@ -6,9 +6,7 @@ const liquid = window.LiquidGlass && liquidCanvas
   ? window.LiquidGlass.createNotchRenderer({
     canvas: liquidCanvas,
     notchEl,
-    onFallback: () => {
-      if (document.body.dataset.style === 'liquid') document.body.dataset.style = 'glass';
-    },
+    onFallback: () => document.body.classList.toggle('css-glass', document.body.dataset.style === 'liquid'),
   })
   : null;
 const PROVIDERS = {
@@ -133,6 +131,10 @@ function windowRow(w) {
   const pace = pacePercent(w);
   const row = el('div', 'row');
   const bar = el('div', 'bar');
+  bar.setAttribute('role', 'meter');
+  bar.setAttribute('aria-label', w.label + ' · cota restante');
+  bar.setAttribute('aria-valuenow', r);
+  bar.setAttribute('aria-valuemax', 100);
   const fill = el('i');
   fill.style.width = `${r}%`; fill.style.background = color(r);
   bar.append(fill);
@@ -233,6 +235,7 @@ function renderPanel(byProv) {
   }
 }
 
+let groups, clockTimer;
 function render() {
   if (!data) return;
   const byProv = { claude: [], codex: [], antigravity: [] };
@@ -243,8 +246,19 @@ function render() {
     } else byProv[a.provider]?.push(a);
   }
   renderCompact(byProv);
-  renderPanel(byProv);
-  const hm = ms => new Date(ms).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  groups = byProv;
+  if (notchEl.classList.contains('open')) updatePanel();
+  else fit();
+}
+
+const clock = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit' });
+function updatePanel() {
+  if (!groups) return fit();
+  const body = $('#body');
+  const scroll = body.scrollTop;
+  renderPanel(groups);
+  body.scrollTop = scroll;
+  const hm = ms => clock.format(ms);
   // Idade do dado mais antigo: cada serviço atualiza no seu ritmo.
   const times = data.accounts.filter(a => a.ok && a.fetchedAt).map(a => a.fetchedAt);
   const oldest = times.length ? Math.min(...times) : data.at;
@@ -253,8 +267,8 @@ function render() {
     return t.length ? `${info.name}: ${hm(Math.max(...t))}` : null;
   }).filter(Boolean).join(' · ');
   const retry = data.retryAt && data.retryAt > Date.now() ? ` · nova tentativa às ${hm(data.retryAt)}` : '';
-  $('#updated').textContent = `Atualizado ${ageText(oldest)} · % restante${retry}`;
-  $('#updated').title = perProvider ? `Última consulta — ${perProvider}` : '';
+  $('#updated').textContent = `Atualizado ${ageText(oldest)}${retry}`;
+  $('#updated').title = [perProvider, retry.slice(3)].filter(Boolean).join(' · ');
   fit();
 }
 
@@ -267,6 +281,7 @@ function fit() {
   const panel = $('#panel'), compact = $('#compact');
   const w = open ? panel.offsetWidth : sideways() ? 30 : compact.offsetWidth;
   const h = open ? panel.offsetHeight : sideways() ? compact.offsetHeight : 30;
+  if (notchEl.style.width === `${w}px` && notchEl.style.height === `${h}px`) return;
   notchEl.style.width = `${w}px`;
   notchEl.style.height = `${h}px`;
   if (api.platform === 'linux') reportSize(w, h);
@@ -285,25 +300,22 @@ function reportSize(w, h) {
 }
 function applySurfaceStyle(style) {
   const next = style === 'glass' || style === 'liquid' ? style : 'solid';
-  if (next === 'liquid') {
-    const ok = liquid ? liquid.setActive(true) : false;
-    document.body.dataset.style = ok ? 'liquid' : 'glass';
-    if (ok) liquid.renderNow();
-  } else {
-    liquid?.setActive(false);
-    document.body.dataset.style = next;
-  }
+  if (document.body.dataset.style === next) return;
+  document.body.dataset.style = next;
+  const active = next === 'liquid';
+  const ready = liquid?.setActive(active);
+  document.body.classList.toggle('css-glass', active && !ready);
 }
 function applyPrefs(p) {
   view = { resetFormat: p.resetFormat || '24h', coloredBars: p.coloredBars !== false };
   setThemeUI(p.theme);
-  render();
   edge = p.edge || 'top';
   document.body.dataset.edge = edge;
   document.body.dataset.locked = String(!!p.locked);
   liquid?.setEdge(edge);
   applySurfaceStyle(p.surfaceStyle);
-  fit();
+  liquid?.setDesktop(p.refractDesktop === true && p.surfaceStyle === 'liquid' && !document.body.classList.contains('css-glass'));
+  if (data) render(); else fit();
 }
 
 // Com o menu nativo aberto o notch fica expandido, mesmo com o mouse sobre o menu.
@@ -311,14 +323,19 @@ let pinned = false, hovering = false;
 function open() {
   clearTimeout(closeTimer);
   api.interactive(true);
-  if (!notchEl.classList.contains('open')) api.opened(); // o painel só consulta se o dado está velho
+  if (notchEl.classList.contains('open')) return;
+  api.opened();
+  $('#panel').inert = false;
+  clockTimer = setInterval(updatePanel, 30e3);
   notchEl.classList.add('open');
   liquid?.setOpen(true);
-  fit();
+  updatePanel();
 }
 function close() {
   closeTimer = setTimeout(() => {
     if (pinned) return;
+    clearInterval(clockTimer);
+    $('#panel').inert = true;
     notchEl.classList.remove('open');
     liquid?.setOpen(false);
     fit();
@@ -371,6 +388,7 @@ document.body.dataset.platform = api.platform;
 api.onUsage(d => { data = d; render(); });
 api.onLoading(on => {
   $('#pulse').classList.toggle('busy', on);
+  $('#refresh').disabled = on;
   $('#refresh').classList.toggle('spin', on);
 });
 $('#refresh').addEventListener('click', () => api.refresh());
@@ -388,5 +406,3 @@ api.onPrefs(applyPrefs);
 // Botão direito abre o mesmo menu da bandeja.
 notchEl.addEventListener('contextmenu', e => { e.preventDefault(); api.menu(); });
 fit();
-
-setInterval(render, 30e3); // mantém os horários atuais

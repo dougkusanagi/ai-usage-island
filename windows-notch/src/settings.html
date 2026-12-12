@@ -28,10 +28,10 @@
 <div class="shell">
   <header class="topbar">
     <div class="brand">
-      <div class="brand-mark" aria-hidden="true"><span></span></div>
+      <img src="../assets/icon.png" width="48" height="48" alt="">
       <div>
         <h1>AI Quota Notch</h1>
-        <p class="subtitle">Preferências, contas e posição na tela</p>
+        <p class="subtitle">Cotas do Claude, Codex e Antigravity</p>
       </div>
     </div>
     <nav class="tabs" role="tablist" aria-label="Seções">
@@ -61,11 +61,15 @@
             <div class="seg" id="theme" role="radiogroup" aria-label="Tema"></div>
           </div>
           <div class="line">
-            <div class="line-text"><strong>Estilo</strong><small>Superfície do notch e desta janela</small></div>
+            <div class="line-text"><strong>Estilo</strong><small>O Liquid Glass reage ao movimento do ponteiro</small></div>
             <div class="seg" id="surfaceStyle" role="radiogroup" aria-label="Estilo"></div>
           </div>
+          <label class="line toggle-line" id="refractionRow" hidden>
+            <div class="line-text"><strong>Refratar o fundo do Windows</strong><small>Usa só a área atrás do notch, em memória. O notch pode ficar fora de capturas e gravações.</small></div>
+            <input type="checkbox" id="refractDesktop" class="switch">
+          </label>
           <div class="line">
-            <div class="line-text"><strong>Horário do reset</strong><small>Como o horário de renovação aparece nas barras</small></div>
+            <div class="line-text"><strong>Renovação da cota</strong><small>Formato do horário ao lado das barras</small></div>
             <div class="seg" id="resetFormat" role="radiogroup" aria-label="Formato do reset"></div>
           </div>
           <label class="line toggle-line">
@@ -91,7 +95,7 @@
         <div class="group">
           <div class="line about-line">
             <div class="line-text"><strong>AI Quota Notch</strong><small>Monitor de limites de assinatura para Claude, Codex e Antigravity</small></div>
-            <span class="version-pill" id="appVersion">v0.1.0</span>
+            <span class="version-pill" id="appVersion"></span>
           </div>
         </div>
       </div>

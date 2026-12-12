@@ -11,22 +11,17 @@ let state = null, editing = false;
 const liquidBg = window.LiquidGlass && $('liquidBg')
   ? window.LiquidGlass.createSettingsRenderer({
     canvas: $('liquidBg'),
-    onFallback: () => {
-      if (document.body.dataset.style === 'liquid') document.body.dataset.style = 'glass';
-    },
+    onFallback: () => document.body.classList.toggle('css-glass', document.body.dataset.style === 'liquid'),
   })
   : null;
 
 function applySurfaceStyle(style) {
   const next = style === 'glass' || style === 'liquid' ? style : 'solid';
-  if (next === 'liquid') {
-    const ok = liquidBg ? liquidBg.setActive(true) : false;
-    document.body.dataset.style = ok ? 'liquid' : 'glass';
-    if (ok) liquidBg.renderNow();
-  } else {
-    if (liquidBg) liquidBg.setActive(false);
-    document.body.dataset.style = next;
-  }
+  if (document.body.dataset.style === next) return;
+  document.body.dataset.style = next;
+  const active = next === 'liquid';
+  const ready = liquidBg?.setActive(active);
+  document.body.classList.toggle('css-glass', active && !ready);
 }
 
 function el(tag, cls, text) {
@@ -67,14 +62,33 @@ function showTab(name) {
 for (const t of TABS) $(`t-${t}`).addEventListener('click', () => { showTab(t); history.replaceState(null, '', `#${t}`); });
 window.settings.onTab(showTab);
 
+// Abas e seletores mantêm um único ponto de entrada pelo Tab.
+document.addEventListener('keydown', e => {
+  const host = e.target.closest('[role="tablist"], .seg[role="radiogroup"]');
+  if (!host || e.altKey || e.ctrlKey || e.metaKey) return;
+  const buttons = [...host.querySelectorAll('button:enabled')];
+  const i = buttons.indexOf(e.target);
+  const next = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: buttons.length - 1 }[e.key];
+  if (i < 0 || next === undefined) return;
+  e.preventDefault();
+  const target = buttons[(next + buttons.length) % buttons.length];
+  target.focus();
+  target.click();
+});
+
 // ---- Ajustes ----
 function segmented(host, label, options, value, onPick) {
-  host.replaceChildren(...options.map(([v, text]) => {
+  if (!host.childElementCount) host.replaceChildren(...options.map(([v, text]) => {
     const b = button(text, () => onPick(v), null);
     b.setAttribute('role', 'radio');
-    b.setAttribute('aria-checked', String(v === value));
+    b.dataset.value = v;
     return b;
   }));
+  for (const b of host.children) {
+    const selected = b.dataset.value === value;
+    b.setAttribute('aria-checked', String(selected));
+    b.tabIndex = selected ? 0 : -1;
+  }
 }
 function renderAjustes() {
   const p = state.prefs;
@@ -83,10 +97,17 @@ function renderAjustes() {
   segmented($('theme'), 'Tema', [['light', 'Claro'], ['dark', 'Escuro'], ['system', 'Sistema']], p.theme, v => update({ theme: v }));
   segmented($('surfaceStyle'), 'Estilo', [['solid', 'Sólido'], ['glass', 'Vidro'], ['liquid', 'Liquid Glass']], surfaceStyle, v => update({ surfaceStyle: v }));
   segmented($('resetFormat'), 'Formato do reset', [['24h', '24 h'], ['12h', '12 h'], ['relative', 'Relativo']], p.resetFormat, v => update({ resetFormat: v }));
+  if (p.linux) {
+    $('refractionRow').querySelector('strong').textContent = 'Refratar o fundo do GNOME';
+    $('refractionRow').querySelector('small').textContent = 'Requer o AI Notch Helper atualizado. Autorize no GNOME o acesso à área atrás do notch.';
+  }
+  $('refractionRow').hidden = !p.canRefract || surfaceStyle !== 'liquid';
+  $('refractDesktop').checked = p.refractDesktop === true;
   $('coloredBars').checked = p.coloredBars;
   $('autoStart').checked = p.autoStart;
   if ($('appVersion') && state.version) $('appVersion').textContent = `v${state.version}`;
 }
+$('refractDesktop').addEventListener('change', e => update({ refractDesktop: e.target.checked }));
 $('coloredBars').addEventListener('change', e => update({ coloredBars: e.target.checked }));
 $('autoStart').addEventListener('change', e => update({ autoStart: e.target.checked }));
 
@@ -325,6 +346,7 @@ function initialsOf(name) {
 }
 function closeEditor(next) {
   editing = false;
+  state = null;
   form.hidden = true; $('list').hidden = false;
   if (next) render(next); else window.settings.get().then(render);
 }
@@ -377,10 +399,12 @@ function card(m) {
 }
 
 function render(s) {
+  const changed = key => !state || JSON.stringify(state[key]) !== JSON.stringify(s[key]);
+  const prefsChanged = changed('prefs'), accountsChanged = changed('accounts'), monitorsChanged = changed('monitors');
   state = s;
-  renderAjustes();
-  if (!editing) renderList();
-  $('monitors').replaceChildren(...s.monitors.map(card));
+  if (prefsChanged) renderAjustes();
+  if (!editing && accountsChanged) renderList();
+  if (monitorsChanged) $('monitors').replaceChildren(...s.monitors.map(card));
   $('locked').checked = s.locked;
 }
 

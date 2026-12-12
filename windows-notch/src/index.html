@@ -18,10 +18,11 @@
     <span class="dot" id="pulse"></span>
   </div>
 
-  <div class="panel" id="panel">
+  <div class="panel" id="panel" inert>
+    <div class="columns" aria-hidden="true"><span>Cota</span><span>Restante</span><span>Renova</span></div>
     <div class="body" id="body"></div>
     <footer>
-      <span id="updated">Consultando…</span>
+      <span id="updated" role="status">Consultando…</span>
       <div class="theme" role="radiogroup" aria-label="Tema">
         <button data-t="light" role="radio" aria-label="Claro" title="Claro"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="3"/><path d="M8 1v2M8 13v2M1 8h2M13 8h2M3 3l1.4 1.4M11.6 11.6L13 13M3 13l1.4-1.4M11.6 4.4L13 3"/></svg></button>
         <button data-t="dark" role="radio" aria-label="Escuro" title="Escuro"><svg viewBox="0 0 16 16"><path d="M13 9.5A5.5 5.5 0 0 1 6.5 3a5.5 5.5 0 1 0 6.5 6.5z"/></svg></button>

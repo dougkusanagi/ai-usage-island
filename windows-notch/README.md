@@ -1,6 +1,16 @@
-# AI Quota Notch (Windows)
+# AI Quota Notch (Windows e Linux)
 
 Indicador pequeno no topo central da tela, no estilo do notch do MacBook. Fechado, mostra o restante da janela de 5 horas do Claude e do Codex. Ao passar o mouse, abre e mostra as janelas de 5 horas e semanal, o horário de renovação, o seletor de tema (Claro, Escuro, Sistema), o botão Atualizar e o menu (Iniciar com o Windows, Sair).
+
+![Painel de cotas e ajustes no tema claro](../.github/preview.png)
+
+## Identidade visual
+
+O **Q** de Quota forma um medidor aberto. A dobra da fita em ciano, azul e violeta aparece também no fundo do Liquid Glass. A aba ativa, os botões principais e os interruptores ligados usam o gradiente de azul a violeta. Verde, âmbar e vermelho continuam indicando a cota restante.
+
+A [arte original em PNG](../docs/brand/ai-quota-notch.png) tem fundo transparente. Para gerar os arquivos do dock, da bandeja e das janelas, execute `bun run icon` nesta pasta com `uv` disponível. A exportação gera PNGs de 512 e 64 px e um ICO de 16 a 256 px.
+
+## Contas e controles
 
 Com mais de uma conta do mesmo serviço, o notch fechado mostra um anel por conta com as iniciais do perfil no centro, sem o percentual, e o painel agrupa as contas por serviço. Com uma conta só, as iniciais não aparecem e o percentual fica ao lado do anel.
 
@@ -10,6 +20,10 @@ Em **Configurações e contas…** (⋯, botão direito ou bandeja) ficam três 
 pm`), uma mensagem curta quando a janela de 5 horas fica livre. O texto vai pela entrada padrão. O app precisa estar aberto.
 
 Fora do notch, a janela é transparente e deixa os cliques passarem.
+
+Em **Ajustes → Aparência → Estilo**, escolha Sólido, Vidro ou Liquid Glass. No Windows 10 (2004 ou posterior) e no Windows 11, habilite **Refratar o fundo do Windows** para curvar o que aparece atrás do notch. A opção vem desligada. Requer WebGL e o auxiliar local `Backdrop.exe`, compilado pelos scripts no Windows com o compilador do .NET Framework. O auxiliar lê só o retângulo da ilha em cada monitor selecionado, reduz a resolução e passa os pixels em memória ao app. Não salva nem transmite imagens pela rede. A frequência se adapta às mudanças no fundo. Para evitar realimentação, o notch pode desaparecer de prints e compartilhamentos de tela. Desligue a opção para voltar a incluí-lo.
+
+A janela de ajustes refrata seu próprio fundo. Sem WebGL, o app usa transparência e reflexos em CSS. A preferência do sistema para reduzir movimento desativa o acompanhamento do ponteiro.
 
 ## Dados
 
@@ -31,22 +45,27 @@ bun run start   # dados reais
 bun run demo        # dados simulados, 1 conta de cada
 bun run demo:multi  # dados simulados, 2 contas de cada
 bun test
+bun run test:glass  # Windows, sessão gráfica local, sem outras janelas sobre o padrão de teste
 ```
 
 ## Instalar
 
 ```powershell
 bun install
-bun run dist   # gera out\AI Quota Notch Setup 0.1.0.exe (NSIS, por usuário, sem admin)
+bun run dist   # gera out\AI Quota Notch Setup <versão>.exe (NSIS, por usuário, sem admin)
 ```
 
-O instalador também pode ser gerado no Linux (precisa de acesso à internet na primeira vez). O app não é assinado, então o SmartScreen avisa na primeira execução. O ícone na bandeja é o plano B se o notch ficar escondido: clique atualiza, botão direito abre o menu (Atualizar, Iniciar com o Windows, Sair). `bun run icon` regenera `assets/icon.*` (precisa do `uv`).
+Para incluir o auxiliar de refração do Windows, gere o instalador no Windows. O app não é assinado, então o SmartScreen avisa na primeira execução. O ícone na bandeja é o plano B se o notch ficar escondido: clique atualiza, botão direito abre o menu (Atualizar, Iniciar com o Windows, Sair).
 
 Preferências e contas (sem credenciais) ficam em `%APPDATA%\ai-quota-notch\prefs.json`.
 
 ## Linux (Ubuntu/GNOME, protótipo)
 
-No Linux o app roda em Wayland nativo. Como o Wayland não deixa recortar a área de cliques, a janela tem o tamanho do notch e muda de tamanho junto com ele, sem "janela fantasma" transparente. A bandeja usa `assets/tray-linux.png` (anéis claros, visíveis na barra escura) e só aparece com a extensão AppIndicator ativa. Uma extensão pequena, `ai-notch-helper@guepardosys`, lê `$XDG_RUNTIME_DIR/ai-notch/layout.json` (gravado pelo app) e posiciona as janelas `ai-notch:*`, deixando-as por cima e em todos os workspaces; ela também tira o notch da lista de apps do dock (a janela de Configurações continua aparecendo). Depois de atualizar a extensão, reinicie a sessão. A extensão `ai-usage@guepardosys` não muda.
+No GNOME com Wayland, atualize o **AI Notch Helper** e entre novamente na sessão. Em **Ajustes → Aparência**, escolha **Liquid Glass**, ligue **Refratar o fundo do GNOME** e autorize cada janela do notch. A opção vem desligada. A extensão lê a área da janela em memória e a envia ao app por um socket local. A autorização vale até fechar a janela. Se negar, reinicie o app para autorizar novamente. Sem autorização ou sem a extensão atualizada, o Liquid Glass continua com o efeito local.
+
+Para verificar, coloque uma janela com cores contrastantes atrás do notch e mova-a. Confira se as cores acompanham o fundo nas quatro bordas, com o painel aberto e fechado. Desligue a opção e confirme que a imagem do fundo deixa de acompanhar a janela.
+
+No Linux o app roda em Wayland nativo. Como o Wayland não deixa recortar a área de cliques, a janela tem o tamanho do notch e muda de tamanho junto com ele, sem "janela fantasma" transparente. A bandeja usa `assets/tray-linux.png` e só aparece com a extensão AppIndicator ativa. Uma extensão pequena, `ai-notch-helper@guepardosys`, lê `$XDG_RUNTIME_DIR/ai-notch/layout.json` (gravado pelo app) e posiciona as janelas `ai-notch:*`, deixando-as por cima e em todos os workspaces; ela também tira o notch da lista de apps do dock (a janela de Configurações continua aparecendo). Depois de atualizar a extensão, reinicie a sessão. A extensão `ai-usage@guepardosys` não muda.
 Quando uma janela entra em tela cheia, o helper oculta a superfície do notch naquele monitor até a saída desse modo, sem depender da minimização da janela Electron.
 
 ```bash
@@ -68,7 +87,7 @@ Abra o AppImage com o Gear Lever: ele move o arquivo para `~/AppImages` e cria o
 
 Em teste: a barra superior pode ficar por cima do notch. Veja `docs/plans/linux-electron-posicionador.md`.
 
-No Linux, a janela recebe o mouse diretamente e acompanha o tamanho do widget durante a expansão. Sem sombra no painel aberto, porque a janela a cortaria. `bun run icon` também gera `assets/tray-linux.png`.
+No Linux, a janela recebe o mouse diretamente e acompanha o tamanho do widget durante a expansão. Sem sombra no painel aberto, porque a janela a cortaria.
 
 ### Atualizar a versão instalada
 

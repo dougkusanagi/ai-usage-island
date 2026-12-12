@@ -2,6 +2,8 @@
 
 Extensão nativa em GJS para acompanhar **limites reais de assinatura** de N contas Codex/OpenAI e Claude, com um indicador na barra superior, entre Atividades e a data/hora, com um anel por conta, que abre os detalhes ao clicar e mostra todas as janelas, resets e ajustes. Mesmo visual do [app para Windows](windows-notch/README.md). Superfícies sólidas, sem blur (seguro para o compositor), tema claro/escuro e ajustes que seguem a cor de destaque do sistema.
 
+[![Notch e ajustes do app para Windows em tema claro](.github/preview.png)](windows-notch/README.md)
+
 ## Instalação
 
 Requisitos: GNOME Shell 46–50, GLib (`glib-compile-schemas`), libsoup 3 e `make`. Para o leitor de Keyring direto do Codex, instale libsecret com introspecção (`gir1.2-secret-1` no Ubuntu/Debian). `gjs`, Node e `zip` são necessários apenas para testes/empacotamento.

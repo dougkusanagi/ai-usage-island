@@ -1,5 +1,6 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import {GlassService} from './glass.js';
 import Shell from 'gi://Shell';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
@@ -29,6 +30,12 @@ export default class AiNotchHelper extends Extension {
             this._reapplyAll();
         });
 
+        try {
+            this._glass = new GlassService(this._dir, title => [...this._tracked.keys()].find(win =>
+                win.get_title() === title && this._layout.has(title) && !this._hiddenForFullscreen.has(win)));
+        } catch (error) {
+            console.warn('AI Notch Helper: refração indisponível', error);
+        }
         this._hideFromDock();
         this._reload();
         for (const actor of global.get_window_actors())
@@ -73,6 +80,8 @@ export default class AiNotchHelper extends Extension {
     }
 
     disable() {
+        this._glass?.destroy();
+        this._glass = null;
         if (this._dockIdle) GLib.source_remove(this._dockIdle);
         this._dockIdle = null; this._dockPending = null;
         if (this._dockFilter) this._dockFilter.on = false;

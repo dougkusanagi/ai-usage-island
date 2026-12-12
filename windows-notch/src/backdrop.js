@@ -9,6 +9,7 @@ function backdropPath(packaged) {
 }
 
 function supported(packaged) {
+  if (process.platform === 'linux') return Boolean(process.env.XDG_RUNTIME_DIR && process.env.WAYLAND_DISPLAY);
   return process.platform === 'win32' && Number(require('node:os').release().split('.')[2]) >= 19041 &&
     fs.existsSync(backdropPath(packaged));
 }
@@ -28,6 +29,11 @@ function region({ width, height }, edge, size) {
 }
 
 function stopBackdrop(win) {
+  if (win?.glassSocket) {
+    win.glassSocket.destroy();
+    delete win.glassSocket;
+  }
+  if (win) delete win.glassFrame;
   const session = win?.backdrop;
   if (!session) return;
   delete win.backdrop;
@@ -65,6 +71,10 @@ function readBackdrop(win, packaged, edge, size) {
   if (!win.isVisible() || win.isMinimized()) return null;
   const bounds = region(win.getContentBounds(), edge, size);
   if (!bounds) return null;
+  if (process.platform === 'linux') {
+    const { readLinuxBackdrop } = require('./linux-backdrop');
+    return readLinuxBackdrop(win, png => require('electron').nativeImage.createFromBuffer(png).toBitmap());
+  }
   const session = win.backdrop || start(win, packaged);
   if (session.resolve) return null;
   const [, , , , , , width, height] = bounds;

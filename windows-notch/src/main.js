@@ -324,7 +324,7 @@ function settingsState() {
   return {
     ...monitorsState(),
     version: app.getVersion(),
-    prefs: { canRefract, refractDesktop: p.refractDesktop === true, theme: p.theme, surfaceStyle: p.surfaceStyle, resetFormat: p.resetFormat, coloredBars: p.coloredBars, autoStart: startsWithSystem() },
+    prefs: { linux: LINUX, canRefract, refractDesktop: p.refractDesktop === true, theme: p.theme, surfaceStyle: p.surfaceStyle, resetFormat: p.resetFormat, coloredBars: p.coloredBars, autoStart: startsWithSystem() },
     accounts: p.accounts ?? [],
     defaults: { prompt: accountsLib.DEFAULT_RESET_PROMPT, dirs: accountsLib.DEFAULT_DIR, palette: accountsLib.PALETTE },
   };

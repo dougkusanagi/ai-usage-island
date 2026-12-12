@@ -97,6 +97,10 @@ function renderAjustes() {
   segmented($('theme'), 'Tema', [['light', 'Claro'], ['dark', 'Escuro'], ['system', 'Sistema']], p.theme, v => update({ theme: v }));
   segmented($('surfaceStyle'), 'Estilo', [['solid', 'Sólido'], ['glass', 'Vidro'], ['liquid', 'Liquid Glass']], surfaceStyle, v => update({ surfaceStyle: v }));
   segmented($('resetFormat'), 'Formato do reset', [['24h', '24 h'], ['12h', '12 h'], ['relative', 'Relativo']], p.resetFormat, v => update({ resetFormat: v }));
+  if (p.linux) {
+    $('refractionRow').querySelector('strong').textContent = 'Refratar o fundo do GNOME';
+    $('refractionRow').querySelector('small').textContent = 'Requer o AI Notch Helper atualizado. Autorize no GNOME o acesso à área atrás do notch.';
+  }
   $('refractionRow').hidden = !p.canRefract || surfaceStyle !== 'liquid';
   $('refractDesktop').checked = p.refractDesktop === true;
   $('coloredBars').checked = p.coloredBars;

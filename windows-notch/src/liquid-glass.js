@@ -247,32 +247,28 @@
     sheet.height = h;
     const ctx = sheet.getContext('2d');
     ctx.scale(w, h);
-    function fill(colors, start, end) {
-      const gradient = ctx.createLinearGradient(0, start, 0.85, end);
-      colors.forEach((color, i) => gradient.addColorStop(i / (colors.length - 1), color));
-      ctx.fillStyle = gradient;
-      ctx.fill();
+    // Arcos do medidor e dobra da fita do Q, sob a lente dos ajustes.
+    function gradient(colors) {
+      const ramp = ctx.createLinearGradient(0, 0, 0.86, 1);
+      colors.forEach((color, i) => ramp.addColorStop(i / (colors.length - 1), color));
+      return ramp;
     }
-    ctx.rect(0, 0, 1, 1);
-    fill(dark ? ['#101627','#243856','#413654'] : ['#e7effb','#b6daf7','#d3c9ee'], 0, 1);
-    const waves = [
-      [0.76, 0.28, 0.42, 0.05, ['#144568','#147799','#265db3','#30345f'], ['#8dd7f8','#a8e9ff','#79baff','#b0abed']],
-      [0.41, 0.92, 0.14, 0.24, ['#122144','#172a6c','#504b9d','#67508f'], ['#b4d5fa','#8ab0f7','#afaff7','#edcff3']],
-      [0.91, 0.38, 1.14, 0.54, ['#0c162b','#23375c','#543461','#703d54'], ['#e8effc','#bcd2fd','#edcef0','#ffd7c2']],
-      [0.79, 1.08, 0.63, 0.92, ['#0c1426','#15233f','#191831'], ['#c4dcfa','#e3e9fc', '#f3ebfe']],
-    ];
-    for (const [a,b,c,d,night,day] of waves) {
-      ctx.beginPath();
-      ctx.moveTo(0,a);
-      ctx.bezierCurveTo(0.28,b,0.67,c,1,d);
-      ctx.lineTo(1,1);
-      ctx.lineTo(0,1);
-      ctx.closePath();
-      fill(dark ? night : day, a, d);
-      ctx.strokeStyle = dark ? '#b3faff45' : '#ffffffa0';
+    ctx.fillStyle = gradient(dark ? ['#07132a', '#102547', '#130e39'] : ['#f2f9ff', '#cce2ff', '#ede9ff']);
+    ctx.fillRect(0, 0, 1, 1);
+    function ribbon(path, night, day) {
+      const shape = new Path2D(path);
+      ctx.fillStyle = gradient(dark ? night : day);
+      ctx.fill(shape);
+      ctx.strokeStyle = dark ? '#8cdcff26' : '#ffffff65';
       ctx.lineWidth = 0.002;
-      ctx.stroke();
+      ctx.stroke(shape);
     }
+    ribbon('M-.1 .34 C.22 .06 .88 .1 1.09 .68 L1.1 .98 C.9 .39 .34 .16 -.1 .63 Z',
+      ['#113050', '#12536d', '#203478'], ['#c6faf4', '#9feeed', '#a1caff']);
+    ribbon('M-.1 .17 C.01 .82 .64 .94 1.09 .28 L1.1 .53 C.76 1.16 .02 .95 -.1 .53 Z',
+      ['#00889e', '#10498d', '#352b7c'], ['#aaf6f1', '#99caff', '#b6aeff']);
+    ribbon('M.19 1.08 C.48 .55 .69 .47 1.1 .93 L1.1 1.18 C.7 .67 .52 .54 .19 1.08 Z',
+      ['#008aaa', '#124295', '#572893'], ['#82d7ff', '#9ebcff', '#d2baff']);
     return sheet;
   }
 

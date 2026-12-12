@@ -34,6 +34,7 @@ app.whenReady().then(async () => {
       if (!webgl) assert.equal(mode[1], true);
       if (!mode[1]) assert.ok(mode[2] > 390);
       if (settings) {
+        assert.ok(await run('document.querySelector(".brand img").naturalWidth > 0'), 'O ícone dos ajustes não carregou');
         await run('document.querySelector("#t-ajustes").dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowRight",bubbles:true}))');
         assert.equal(await run('document.querySelector("#tab-contas").hidden'), false);
       } else {

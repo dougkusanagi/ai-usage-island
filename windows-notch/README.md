@@ -47,7 +47,7 @@ bun install
 bun run dist   # gera out\AI Quota Notch Setup <versão>.exe (NSIS, por usuário, sem admin)
 ```
 
-Para incluir a refração da área de trabalho, gere o instalador no Windows. O app não é assinado, então o SmartScreen avisa na primeira execução. O ícone na bandeja é o plano B se o notch ficar escondido: clique atualiza, botão direito abre o menu (Atualizar, Iniciar com o Windows, Sair). `bun run icon` regenera `assets/icon.*` (precisa do `uv`).
+Para incluir a refração da área de trabalho, gere o instalador no Windows. O app não é assinado, então o SmartScreen avisa na primeira execução. O ícone na bandeja é o plano B se o notch ficar escondido: clique atualiza, botão direito abre o menu (Atualizar, Iniciar com o Windows, Sair). `bun run icon` regenera o ?cone de an?is conc?ntricos do dock, das janelas e dos ajustes em `assets/icon.*` (precisa do `uv`).
 
 Preferências e contas (sem credenciais) ficam em `%APPDATA%\ai-quota-notch\prefs.json`.
 

@@ -128,6 +128,7 @@ function publishLayout() {
 
 function createWindow(display) {
   const win = new BrowserWindow({
+    icon: path.join(__dirname, '..', 'assets', LINUX ? 'icon.png' : 'icon.ico'),
     width: W, height: H, frame: false, transparent: true, resizable: LINUX, // Linux: a janela muda de tamanho com o notch
     movable: false,
     title: titleFor(display.id), skipTaskbar: true, alwaysOnTop: true, hasShadow: false, show: false, backgroundColor: '#00000000',
@@ -369,6 +370,7 @@ function applySetting(s) {
 function openSettings(tab = 'ajustes') {
   if (settingsWin && !settingsWin.isDestroyed()) { settingsWin.show(); settingsWin.focus(); settingsWin.webContents.send('tab', tab); return; }
   settingsWin = new BrowserWindow({
+    icon: path.join(__dirname, '..', 'assets', LINUX ? 'icon.png' : 'icon.ico'),
     width: 720, height: 700, minWidth: 500, minHeight: 460, title: 'AI Quota Notch · Configurações', skipTaskbar: false,
     autoHideMenuBar: true, backgroundColor: nativeTheme.shouldUseDarkColors ? '#09090b' : '#f5f5f7',
     webPreferences: { preload: path.join(__dirname, 'settings-preload.js'), contextIsolation: true, sandbox: true },

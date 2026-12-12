@@ -67,14 +67,33 @@ function showTab(name) {
 for (const t of TABS) $(`t-${t}`).addEventListener('click', () => { showTab(t); history.replaceState(null, '', `#${t}`); });
 window.settings.onTab(showTab);
 
+// Abas e seletores mantêm um único ponto de entrada pelo Tab.
+document.addEventListener('keydown', e => {
+  const host = e.target.closest('[role="tablist"], .seg[role="radiogroup"]');
+  if (!host || e.altKey || e.ctrlKey || e.metaKey) return;
+  const buttons = [...host.querySelectorAll('button:enabled')];
+  const i = buttons.indexOf(e.target);
+  const next = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: buttons.length - 1 }[e.key];
+  if (i < 0 || next === undefined) return;
+  e.preventDefault();
+  const target = buttons[(next + buttons.length) % buttons.length];
+  target.focus();
+  target.click();
+});
+
 // ---- Ajustes ----
 function segmented(host, label, options, value, onPick) {
-  host.replaceChildren(...options.map(([v, text]) => {
+  if (!host.childElementCount) host.replaceChildren(...options.map(([v, text]) => {
     const b = button(text, () => onPick(v), null);
     b.setAttribute('role', 'radio');
-    b.setAttribute('aria-checked', String(v === value));
+    b.dataset.value = v;
     return b;
   }));
+  for (const b of host.children) {
+    const selected = b.dataset.value === value;
+    b.setAttribute('aria-checked', String(selected));
+    b.tabIndex = selected ? 0 : -1;
+  }
 }
 function renderAjustes() {
   const p = state.prefs;
@@ -325,6 +344,7 @@ function initialsOf(name) {
 }
 function closeEditor(next) {
   editing = false;
+  state = null;
   form.hidden = true; $('list').hidden = false;
   if (next) render(next); else window.settings.get().then(render);
 }
@@ -377,10 +397,12 @@ function card(m) {
 }
 
 function render(s) {
+  const changed = key => !state || JSON.stringify(state[key]) !== JSON.stringify(s[key]);
+  const prefsChanged = changed('prefs'), accountsChanged = changed('accounts'), monitorsChanged = changed('monitors');
   state = s;
-  renderAjustes();
-  if (!editing) renderList();
-  $('monitors').replaceChildren(...s.monitors.map(card));
+  if (prefsChanged) renderAjustes();
+  if (!editing && accountsChanged) renderList();
+  if (monitorsChanged) $('monitors').replaceChildren(...s.monitors.map(card));
   $('locked').checked = s.locked;
 }
 

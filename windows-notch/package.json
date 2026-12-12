@@ -1,6 +1,6 @@
 {
   "name": "ai-quota-notch",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Indicador discreto estilo notch para limites do Claude e Codex no Windows e no Linux",
   "main": "src/main.js",
